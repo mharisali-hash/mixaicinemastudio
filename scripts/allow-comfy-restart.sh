@@ -32,7 +32,7 @@ printf '# scripts/allow-comfy-restart.sh: the app may restart ComfyUI, nothing e
 sudo visudo -cf "$tmp" >/dev/null
 sudo install -m 0440 -o root -g root "$tmp" "$DEST"
 echo "wrote $DEST:"
-sed -n 2p "$DEST"
+sudo sed -n 2p "$DEST"  # 0440 root: only root reads it
 if sudo -u "$APP_USER" sudo -n -l "$SYSTEMCTL" restart "${UNITS[0]}" >/dev/null 2>&1; then
   echo "check: $APP_USER may restart ${UNITS[*]}"
 else
