@@ -117,3 +117,14 @@ def test_mcp_reads_and_fixes_the_error_log(errlog, client, anon, login, flags): 
     assert not {"list_errors", "mark_error_fixed"} & other.tools()
     res = other.call("list_errors")
     assert res["isError"] and res["content"][0]["text"] == "Unknown tool: list_errors"
+
+
+def test_house_rules_are_not_errors(errlog):
+    from app import content_policy as cp
+
+    for msg in (cp.HELD_MSG, cp.SEXUAL_MSG):
+        try:
+            raise RuntimeError(msg)
+        except RuntimeError:
+            logging.getLogger("mixai.worker").exception("job 9f999d9b-4fb3-4e90-be9a-96145467534e failed")
+    assert error_log.groups()["items"] == []

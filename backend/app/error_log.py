@@ -66,7 +66,18 @@ def _where(exc_info) -> str:
     return f"{f.filename.replace(chr(92), '/').rsplit('/app/', 1)[-1]}:{f.name}" if f else ""
 
 
+def _house_rule(record: logging.LogRecord) -> bool:
+    # a refused prompt or a picture held for the age check is the rules working, not a fault; the moderation
+    # log and Held for review already have them (the first row in the live log was a held video, 29 Nov)
+    from app import content_policy as cp
+
+    exc = record.exc_info[1] if record.exc_info else None
+    return exc is not None and str(exc) in (cp.SEXUAL_MSG, cp.RELIGIOUS_MSG, cp.CHILD_MSG, cp.HELD_MSG)
+
+
 def wanted(record: logging.LogRecord) -> bool:
+    if _house_rule(record):
+        return False
     if record.levelno >= logging.ERROR:
         return record.name.startswith(("mixai", "uvicorn.error"))
     return record.levelno >= logging.WARNING and record.name.startswith(WARN_LOGGERS)
