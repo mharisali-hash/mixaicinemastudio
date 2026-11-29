@@ -75,8 +75,15 @@ def _house_rule(record: logging.LogRecord) -> bool:
     return exc is not None and str(exc) in (cp.SEXUAL_MSG, cp.RELIGIOUS_MSG, cp.CHILD_MSG, cp.HELD_MSG)
 
 
+def _restart_noise(record: logging.LogRecord) -> bool:
+    # an update restarts the API with 3 s for open requests (a page's event stream never finishes on its own):
+    # uvicorn reports the cut-off ones, every deploy, and the browser just reconnects
+    exc = record.exc_info[1] if record.exc_info else None
+    return "graceful shutdown" in record.getMessage() or "graceful shutdown" in str(exc or "")
+
+
 def wanted(record: logging.LogRecord) -> bool:
-    if _house_rule(record):
+    if _house_rule(record) or _restart_noise(record):
         return False
     if record.levelno >= logging.ERROR:
         return record.name.startswith(("mixai", "uvicorn.error"))

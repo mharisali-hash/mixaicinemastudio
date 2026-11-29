@@ -128,3 +128,14 @@ def test_house_rules_are_not_errors(errlog):
         except RuntimeError:
             logging.getLogger("mixai.worker").exception("job 9f999d9b-4fb3-4e90-be9a-96145467534e failed")
     assert error_log.groups()["items"] == []
+
+
+def test_a_restart_cutting_off_open_requests_is_not_an_error(errlog):
+    import asyncio
+
+    logging.getLogger("uvicorn.error").error("Cancel 1 running task(s), timeout graceful shutdown exceeded")
+    try:
+        raise asyncio.CancelledError("Task cancelled, timeout graceful shutdown exceeded")
+    except asyncio.CancelledError:
+        logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+    assert error_log.groups()["items"] == []
