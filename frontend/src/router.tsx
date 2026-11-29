@@ -307,6 +307,10 @@ export const shellRoutes: RouteObject[] = [
         const { AuditPage } = await import('@/features/admin/AuditPage')
         return <AuditPage />
       }),
+      page('errors', async () => {
+        const { ErrorLogPage } = await import('@/features/admin/ErrorLogPage')
+        return <ErrorLogPage />
+      }),
       page('bulk', async () => {
         const { BulkPage } = await import('@/features/admin/bulk/BulkPage')
         return <BulkPage />

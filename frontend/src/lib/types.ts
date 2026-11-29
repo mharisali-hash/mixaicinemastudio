@@ -1409,6 +1409,25 @@ export interface ComfyService {
   card: 'image' | 'video' | ''
 }
 
+/** Admin → Error log: one row per kind of error, however often it happened. came_back: it recurred after being
+ * marked fixed. */
+export interface ErrorGroup {
+  fp: string
+  level: 'ERROR' | 'CRITICAL' | 'WARNING'
+  logger: string
+  title: string
+  sample: string
+  trace: string
+  source: string
+  count: number
+  first_seen: string
+  last_seen: string
+  fixed_at: string | null
+  fixed_by: string | null
+  fixed_note: string | null
+  came_back: boolean
+}
+
 export interface ComfyCheck {
   ok: boolean
   url: string

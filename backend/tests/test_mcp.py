@@ -16,7 +16,9 @@ ACCEPT = {"Accept": "application/json, text/event-stream"}
 READ_TOOLS = {"list_projects", "get_job", "wait_for_job", "search_library", "get_media", "list_voices",
               "get_poetry_short", "list_characters", "list_looks", "get_presenter_video", "list_presenter_videos",
               # the test user is an admin, so the admin-only Print Studio reader is listed too (contract v41)
-              "get_print_design"}
+              "get_print_design",
+              # and the error log (admins only)
+              "list_errors"}
 
 
 class Mcp:
@@ -122,7 +124,8 @@ def test_a_viewer_only_sees_read_tools(client, anon, login, flags):
         db.scalars(select(Membership).where(Membership.user_id == u.id)).one().role = "viewer"
         db.commit()
     # not an admin: Print Studio and Presenter aren't released to packages yet (contract v42)
-    assert m.tools() == READ_TOOLS - {"get_print_design", "get_presenter_video", "list_presenter_videos"}
+    assert m.tools() == READ_TOOLS - {"get_print_design", "get_presenter_video", "list_presenter_videos",
+                                       "list_errors"}
     assert m.call("generate_image", prompt="x")["isError"]
 
 

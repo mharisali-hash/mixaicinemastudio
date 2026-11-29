@@ -35,6 +35,10 @@ async def lifespan(_app: FastAPI):
     s = get_settings()
     warn_weak_secret(s.app_secret)
     s.data_dir.mkdir(parents=True, exist_ok=True)
+    # Admin → Error log (its own file, so a locked app database can't hide the errors)
+    from app import error_log
+
+    error_log.install("api")
     # Alembic owns the schema. This only covers a fresh dev checkout where
     # nobody ran `alembic upgrade head` yet; it won't touch an existing DB.
     if not inspect(engine).has_table("user"):

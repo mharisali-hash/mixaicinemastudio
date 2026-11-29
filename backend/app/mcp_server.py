@@ -1127,6 +1127,52 @@ def storyboard_idea(idea: str, duration_s: str = "30") -> list:
     )]
 
 
+# ---------------------------------------------------------------- error log (admins only)
+
+ADMIN_TOOLS = frozenset({"list_errors", "mark_error_fixed"})
+
+
+def _admin(cur: CurrentUser, name: str) -> None:
+    if not cur.user.is_admin:
+        raise ToolError(f"Unknown tool: {name}")
+
+
+@tool("read", title="Read the error log")
+def list_errors(
+    ctx: Context,
+    status: Literal["open", "fixed", "all"] = "open",
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    with_traces: Annotated[bool, Field(description="Include each group's latest traceback")] = True,
+) -> dict:
+    """Errors the API and the workers logged, grouped (the same problem is one row with a count, first and last
+    seen, where it came from). came_back marks one that happened again after it was marked fixed."""
+    from app import error_log
+
+    with acting(ctx, "read") as (_db, cur):
+        _admin(cur, "list_errors")
+        out = error_log.groups(status, limit)
+        if not with_traces:
+            for it in out["items"]:
+                it.pop("trace", None)
+        return out
+
+
+@tool("generate", title="Mark an error fixed")
+def mark_error_fixed(
+    ctx: Context,
+    fp: Annotated[str, Field(max_length=40, description="The group's fp from list_errors")],
+    note: Annotated[str, Field(max_length=1000, description="What the fix was, e.g. the commit")] = "",
+) -> dict:
+    """Mark an error group fixed. If it happens again it reopens with came_back set."""
+    from app import error_log
+
+    with acting(ctx, "generate") as (_db, cur):
+        _admin(cur, "mark_error_fixed")
+        if not error_log.mark_fixed(fp, cur.user.email, note):
+            raise ToolError("No such error group")
+        return {"fp": fp, "fixed": True}
+
+
 # ---------------------------------------------------------------- tools/list per token, and the HTTP endpoint
 
 LISTINGS = {"tools/list": "tools", "resources/list": "resources", "resources/templates/list": "resourceTemplates",
@@ -1169,6 +1215,8 @@ def _check_token(raw: str) -> tuple | str | None:
             return blocked_message(cur.user)
         r = rights.effective(db, cur.user)
         denied = frozenset(name for name, key in TOOL_FEATURE.items() if not r.allows(key))
+        if not cur.user.is_admin:
+            denied |= ADMIN_TOOLS
         return cur.scopes, cur.role, bool(cur.user.is_admin), denied
 
 

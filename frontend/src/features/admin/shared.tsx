@@ -83,6 +83,7 @@ const SECTIONS: { to: string; label: string; end?: boolean; who: Who }[] = [
   { to: '/admin/payments', label: 'Payments', who: 'admin' },
   { to: '/admin/usage', label: 'Usage', who: 'admin' },
   { to: '/admin/audit', label: 'Audit log', who: 'admin' },
+  { to: '/admin/errors', label: 'Error log', who: 'admin' },
   { to: '/admin/review', label: 'Review', who: 'staff' },
   { to: '/admin/people', label: 'People', who: 'staff' },
   { to: '/admin/moderation-log', label: 'Moderation log', who: 'staff' },

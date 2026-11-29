@@ -85,6 +85,7 @@ import type {
   ApiTokenCreated,
   ComfyCheck,
   ComfyService,
+  ErrorGroup,
   Dashboard,
   ImageEditRequest,
   BrandImageRequest,
@@ -441,6 +442,9 @@ export const api = {
     usage: (days = 30, userId = '') => get<UsageReport>('/admin/usage', { days, user_id: userId }),
     usageCsvUrl: (days = 30, userId = '') => `${API_BASE}/admin/usage.csv?days=${days}${userId ? `&user_id=${encodeURIComponent(userId)}` : ''}`,
     audit: (action = '', q = '') => get<AuditRow[]>('/admin/audit', { action, q }),
+    errors: (status: 'open' | 'fixed' | 'all' = 'open') => get<{ items: ErrorGroup[]; open: number }>('/admin/errors', { status }),
+    errorFixed: (fp: string, note: string) => post<unknown>(`/admin/errors/${encodeURIComponent(fp)}/fixed`, { note }),
+    errorReopen: (fp: string) => post<unknown>(`/admin/errors/${encodeURIComponent(fp)}/reopen`),
     // contract v42: Admin › Rights
     rights: () => get<RightsOverview>('/admin/rights'),
     release: (kind: 'feature' | 'model', key: string) => post<unknown>('/admin/rights/release', { kind, key }),

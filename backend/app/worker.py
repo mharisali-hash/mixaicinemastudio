@@ -36,6 +36,8 @@ from app.models import ACTING_USER, VIA_API, Generation, Job, UsageLedger, User,
 log = logging.getLogger("mixai.worker")
 
 MAX_ATTEMPTS = 3
+# re-queues after "database is locked", on top of the tries above
+DB_BUSY_REQUEUES = 6
 # orchestrators that resume from their own saved state and only wait on child jobs
 RESTART_SAFE = frozenset({"presenter_video", "poetry_short", "edit_set", "bulk_run"})
 STALE_AFTER = timedelta(seconds=90)
@@ -716,11 +718,15 @@ def _run(db: Session, job: Job, ctx: JobContext) -> None:
     except Exception as e:
         db.rollback()
         db.refresh(job)
-        if _db_busy(e) and job.attempts < MAX_ATTEMPTS:
+        busy_tries = int((job.payload or {}).get("db_busy_requeues") or 0)
+        if _db_busy(e) and busy_tries < DB_BUSY_REQUEUES:
             # SQLite was locked past busy_timeout by another writer; the work itself didn't fail. A video podcast
             # four hours into its render was marked failed this way with all its takes made (24 Oct); resumable
-            # jobs pick up where they stopped, the rest just run again
+            # jobs pick up where they stopped, the rest just run again. Not the job's fault, so it doesn't use
+            # one of its tries: on 29 Nov a 7-minute lock burnt all three of a video's and it showed Failed
             job.status = "queued"
+            job.attempts = max(0, job.attempts - 1)
+            job.payload = {**(job.payload or {}), "db_busy_requeues": busy_tries + 1}
             job.message = "Re-queued: the database was busy"
             _close_generation(db, job, status="queued")
             log.warning("job %s re-queued after a database lock: %s", job.id, e)
@@ -814,6 +820,9 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     s = get_settings()
     s.data_dir.mkdir(parents=True, exist_ok=True)
+    from app import error_log
+
+    error_log.install(f"worker {','.join(lanes)}")
 
     def _on_signal(signum, _frame):
         if _stop.is_set():
@@ -845,9 +854,13 @@ def main(argv: list[str] | None = None) -> None:
     while not _stop.is_set():
         now = time.monotonic()
         if now - last_beat >= HEARTBEAT_EVERY:
-            with SessionLocal() as db:
-                beat(db, lanes)
-                recover_lanes(db, lanes)
+            try:
+                with SessionLocal() as db:
+                    beat(db, lanes)
+                    recover_lanes(db, lanes)
+            except Exception:
+                # a locked database here used to end the whole worker (29 Nov); the next beat tries again
+                log.exception("heartbeat failed")
             last_beat = now
         if now - last_sweep >= SWEEP_EVERY:
             sweep_subscriptions()

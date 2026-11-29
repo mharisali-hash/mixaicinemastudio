@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy import distinct, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -567,3 +568,36 @@ def audit_log(action: str = "", target_id: str = "", q: str = "", limit: int = Q
     if q.strip():
         query = query.where(func.lower(AdminAudit.actor_email).like(f"%{q.strip().lower()}%"))
     return list(db.scalars(query.order_by(AdminAudit.created_at.desc()).limit(limit)))
+
+# ---------------------------------------------------------------- error log
+
+class FixIn(BaseModel):
+    note: str = Field("", max_length=1000)
+
+
+@router.get("/errors")
+@session_only
+def error_groups(status: str = Query("open", pattern="^(open|fixed|all)$"), _=Depends(require_admin)):
+    from app import error_log
+
+    return error_log.groups(status)
+
+
+@router.post("/errors/{fp}/fixed")
+@session_only
+def error_fixed(fp: str, body: FixIn, cur: CurrentUser = Depends(require_admin)):
+    from app import error_log
+
+    if not error_log.mark_fixed(fp, cur.user.email, body.note):
+        raise HTTPException(404, "No such error")
+    return {"fp": fp, "fixed": True}
+
+
+@router.post("/errors/{fp}/reopen")
+@session_only
+def error_reopen(fp: str, _=Depends(require_admin)):
+    from app import error_log
+
+    if not error_log.reopen(fp):
+        raise HTTPException(404, "No such error")
+    return {"fp": fp, "fixed": False}

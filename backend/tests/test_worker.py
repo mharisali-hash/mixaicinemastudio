@@ -151,11 +151,12 @@ def test_a_database_lock_requeues_the_job_instead_of_failing_it(client, characte
     db.commit()
     db.query(Job).filter(Job.type != "locky").delete()
     db.commit()
-    for _ in range(MAX_ATTEMPTS - 1):
+    # a lock isn't the job's fault, so it doesn't use up the job's tries; it has an allowance of its own
+    for _ in range(worker.DB_BUSY_REQUEUES):
         assert process_one()
         db.refresh(job)
-        assert job.status == "queued" and "busy" in job.message
-    # still locked on its last attempt: then it fails as before
+        assert job.status == "queued" and "busy" in job.message and job.attempts == 0
+    # still locked once that's spent: then it fails as before
     assert process_one()
     db.refresh(job)
     assert job.status == "failed" and "database is locked" in job.error

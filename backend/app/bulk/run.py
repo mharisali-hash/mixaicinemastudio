@@ -84,8 +84,9 @@ def _hand_back(db, live: list[BulkItem]) -> int:
         return 0
     n = db.execute(update(Job).where(Job.id.in_(ids), Job.status == "queued", Job.lane == "video")
                    .values(lane="image").execution_options(synchronize_session=False)).rowcount or 0
+    # even an UPDATE that matched nothing took SQLite's write lock: commit always, or it stays held
+    db.commit()
     if n:
-        db.commit()
         db.expire_all()
     return n
 
