@@ -678,13 +678,38 @@ def run_job(db: Session, job: Job, driver_factory: Callable[[], GenerationDriver
         db.info.pop(ACTING_USER, None)
 
 
+KEEPALIVE_EVERY = 30.0
+
+
+def _keep_alive(job_id: str, done: threading.Event) -> None:
+    # A runner that goes quiet (a model loading, Whisper checking a whole book) sends no progress, and after
+    # STALE_AFTER the other audio worker took the job back and ran it again in the same folder: on 30 Nov one
+    # copy finished a story and the other failed on line wavs the first had just tidied away. While this
+    # process lives, its job isn't stale.
+    while not done.wait(KEEPALIVE_EVERY):
+        try:
+            with SessionLocal() as s:
+                now = utcnow()
+                s.execute(update(Job).where(Job.id == job_id, Job.status == "running")
+                          .values(heartbeat_at=now).execution_options(synchronize_session=False))
+                s.execute(update(WorkerHeartbeat).where(WorkerHeartbeat.id == WORKER_ID).values(last_seen=now))
+                s.commit()
+        except Exception as e:  # a locked database: the next round tries again
+            log.debug("keep-alive for job %s: %s", job_id, e)
+
+
 def _run(db: Session, job: Job, ctx: JobContext) -> None:
     t0 = time.monotonic()
     handler = HANDLERS.get(job.type)
+    alive = threading.Event()
+    threading.Thread(target=_keep_alive, args=(job.id, alive), daemon=True, name=f"keepalive-{job.id[:8]}").start()
     try:
         if handler is None:
             raise RuntimeError(f"Unknown job type '{job.type}'")
-        result = handler(ctx)
+        try:
+            result = handler(ctx)
+        finally:
+            alive.set()
     except JobCancelled:
         db.rollback()
         db.refresh(job)
@@ -718,6 +743,10 @@ def _run(db: Session, job: Job, ctx: JobContext) -> None:
     except Exception as e:
         db.rollback()
         db.refresh(job)
+        if job.status == "done":
+            # another copy of this job already finished it; its result stands
+            log.warning("job %s: a second run failed after the job was done (%s); keeping the result", job.id, e)
+            return
         busy_tries = int((job.payload or {}).get("db_busy_requeues") or 0)
         if _db_busy(e) and busy_tries < DB_BUSY_REQUEUES:
             # SQLite was locked past busy_timeout by another writer; the work itself didn't fail. A video podcast

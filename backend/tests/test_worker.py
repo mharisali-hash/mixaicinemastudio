@@ -160,3 +160,47 @@ def test_a_database_lock_requeues_the_job_instead_of_failing_it(client, characte
     assert process_one()
     db.refresh(job)
     assert job.status == "failed" and "database is locked" in job.error
+
+
+def test_a_quiet_job_stays_alive_and_a_late_copy_cant_fail_it(client, character, db, monkeypatch):
+    import time as _time
+
+    from app import worker
+
+    monkeypatch.setattr(worker, "KEEPALIVE_EVERY", 0.05)
+    ws = db.get(Job, _queue(client, character)[0]).workspace_id
+    db.query(Job).delete()
+    db.commit()
+    seen = {}
+
+    def quiet(ctx):
+        # a runner loading its model: no progress for longer than the keep-alive interval
+        start = ctx.job.heartbeat_at
+        _time.sleep(0.4)
+        with SessionLocal() as s:
+            seen["beat"] = s.get(Job, ctx.job.id).heartbeat_at > start
+            assert worker.recover_stuck(s, timedelta(seconds=0.3)) == 0
+        return {}
+
+    monkeypatch.setitem(worker.HANDLERS, "quiet", quiet)
+    job = Job(workspace_id=ws, type="quiet")
+    db.add(job)
+    db.commit()
+    assert process_one()
+    db.refresh(job)
+    assert seen["beat"] and job.status == "done"
+
+    # the 30 Nov story: a second copy of a job fails after the first has finished it
+    def late(ctx):
+        with SessionLocal() as s:
+            s.get(Job, ctx.job.id).status = "done"
+            s.commit()
+        raise RuntimeError("line00000.wav: No such file or directory")
+
+    monkeypatch.setitem(worker.HANDLERS, "late", late)
+    j2 = Job(workspace_id=ws, type="late")
+    db.add(j2)
+    db.commit()
+    assert process_one()
+    db.refresh(j2)
+    assert j2.status == "done" and not j2.error
