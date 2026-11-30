@@ -142,6 +142,31 @@ def remove(db: Session, cur: CurrentUser, item: MediaItem, owner: User, reason: 
     return notify(db, cur, owner, WARNING if warn else REMOVAL, reason, item=item, email=email)
 
 
+def remove_many(db: Session, cur: CurrentUser, ids: list[str], reason: str, *, warn: bool, email: bool) -> int:
+    """Several items, one reason. Each owner hears once, and with warn it's one warning each, not one per item:
+    ten bad pictures from one sweep shouldn't put someone over the hold limit on their own."""
+    rows = db.execute(_owned_items(cur).where(MediaItem.id.in_(ids or [""]), MediaItem.removed_at.is_(None))).all()
+    now = utcnow()
+    first: dict[str, tuple[MediaItem, User, int]] = {}
+    for item, owner in rows:
+        item.removed_at, item.removed_by, item.removed_reason = now, cur.user.id, reason
+        item.reviewed_at, item.reviewed_by = item.reviewed_at or now, item.reviewed_by or cur.user.id
+        audit.record(db, cur.user, "moderation_remove", "media", item.id, owner=owner.id, reason=reason, bulk=True)
+        f = first.get(owner.id)
+        first[owner.id] = (f[0], owner, f[2] + 1) if f else (item, owner, 1)
+    for item, owner, n in first.values():
+        text = reason if n == 1 else f"{reason} ({n} items)"
+        notify(db, cur, owner, WARNING if warn else REMOVAL, text, item=item, email=email)
+    return len(rows)
+
+
+def restore_many(db: Session, cur: CurrentUser, ids: list[str]) -> int:
+    rows = db.execute(_owned_items(cur).where(MediaItem.id.in_(ids or [""]), MediaItem.removed_at.is_not(None))).all()
+    for item, _ in rows:
+        restore(db, cur, item)
+    return len(rows)
+
+
 def restore(db: Session, cur: CurrentUser, item: MediaItem) -> None:
     if item.removed_at is None:
         raise HTTPException(409, "It isn't removed")
@@ -207,7 +232,7 @@ def _requester(db: Session, g: Generation) -> User | None:
     return db.get(User, uid) if uid else None
 
 
-def held_list(db: Session, limit: int = 100) -> list[dict]:
+def held_list(db: Session, limit: int = 200) -> list[dict]:
     rows = db.scalars(select(Generation).where(Generation.status == "held")
                       .order_by(Generation.created_at.desc()).limit(limit))
     out = []

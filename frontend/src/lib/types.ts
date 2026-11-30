@@ -2221,6 +2221,11 @@ export interface HeldItem {
   file_url: string
 }
 
+export interface HeldBulkResult {
+  done: string[]
+  failed: { id: string; error: string }[]
+}
+
 export interface ModLogRow {
   id: string
   at: string

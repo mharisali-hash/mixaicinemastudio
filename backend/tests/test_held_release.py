@@ -90,3 +90,21 @@ def test_an_admin_releases_their_own_and_the_bulk_item_takes_it(client, fast_dri
         assert item.status == "done" and item.result_gen_id == g.id and item.error is None
         row = db.scalar(select(AdminAudit).where(AdminAudit.action == "child_check_released"))
         assert row.detail["own"] is True and row.detail["confirmed_adult"] is True
+
+
+def test_release_and_delete_several_at_once(client, fast_driver, eye):  # noqa: F811
+    a = _held(client, fast_driver, eye)
+    b = _held(client, fast_driver, eye, "two friends on a boat")
+    c = _held(client, fast_driver, eye, "a runner at dawn")
+    # one gone already: the rest still go through and it is named in failed
+    got = client.post("/api/moderation/held/release", json={"ids": [a.id, b.id, "nope"]}).json()
+    assert got["done"] == [a.id, b.id] and got["failed"] == [{"id": "nope", "error": "Nothing held with that id"}]
+    assert client.post("/api/moderation/held/delete", json={"ids": [c.id]}).json()["done"] == [c.id]
+    with SessionLocal() as db:
+        assert db.get(Generation, a.id).status == "ready" and db.get(Generation, b.id).status == "ready"
+        assert db.get(Generation, c.id).status == "failed"
+        n = len(db.scalars(select(AdminAudit).where(AdminAudit.action == "child_check_released")).all())
+        assert n == 2
+    assert client.get("/api/moderation/held").json()["items"] == []
+    member = _client("sana@example.com")
+    assert member.post("/api/moderation/held/release", json={"ids": [a.id]}).status_code == 404

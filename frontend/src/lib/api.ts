@@ -138,6 +138,7 @@ import type {
   VPEstimate,
   VPQuality,
   VPRegenerate,
+  HeldBulkResult,
   HeldItem,
   ModLogRow,
   ModPerson,
@@ -469,6 +470,9 @@ export const api = {
     reviewed: (ids: string[]) => post<{ reviewed: number }>('/moderation/items/reviewed', { ids }),
     remove: (id: string, body: { reason: string; warn: boolean; email: boolean }) => post<ReviewItem>(`/moderation/items/${id}/remove`, body),
     restore: (id: string) => post<ReviewItem>(`/moderation/items/${id}/restore`),
+    removeMany: (ids: string[], body: { reason: string; warn: boolean; email: boolean }) =>
+      post<{ removed: number }>('/moderation/items/remove', { ids, ...body }),
+    restoreMany: (ids: string[]) => post<{ restored: number }>('/moderation/items/restore', { ids }),
     people: (q = '', status: 'all' | 'warned' | 'blocked' = 'all') =>
       get<{ warn_limit: number; users: ModPerson[] }>('/moderation/users', { q, status }),
     warn: (id: string, body: { reason: string; item_id?: string; email: boolean }) =>
@@ -482,6 +486,8 @@ export const api = {
     held: () => get<{ items: HeldItem[] }>('/moderation/held'),
     release: (id: string) => post<unknown>(`/moderation/held/${id}/release`),
     deleteHeld: (id: string) => post<unknown>(`/moderation/held/${id}/delete`),
+    releaseMany: (ids: string[]) => post<HeldBulkResult>('/moderation/held/release', { ids }),
+    deleteHeldMany: (ids: string[]) => post<HeldBulkResult>('/moderation/held/delete', { ids }),
   },
   // contract v27: browser session only; the server refuses these with a token
   tokens: {

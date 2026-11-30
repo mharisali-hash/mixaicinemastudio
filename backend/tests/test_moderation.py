@@ -96,6 +96,27 @@ def test_remove_hides_the_item_and_tells_the_owner(people):
     assert {"moderation_remove", "moderation_warning", "moderation_restore"} <= actions
 
 
+def test_remove_several_warns_each_owner_once(people):
+    ids, c = people
+    b1, b2, b3 = _upload(c["ben"]), _upload(c["ben"], "b.png"), _upload(c["ben"], "c.png")
+    cara = _upload(c["cara"])
+    # Tess only looks after Cara: Ben's are out of her reach and just don't count
+    r = c["tess"].post("/api/moderation/items/remove", json={"ids": [b1["id"], cara["id"]], "reason": "spam"})
+    assert r.json() == {"removed": 1}
+
+    r = c["mo"].post("/api/moderation/items/remove",
+                     json={"ids": [b1["id"], b2["id"], b3["id"], cara["id"]], "reason": "Not allowed", "warn": True})
+    assert r.json() == {"removed": 3}  # Cara's was removed already
+    notices = c["ben"].get("/api/account/notices").json()
+    assert len(notices) == 1 and notices[0]["kind"] == "warning" and notices[0]["reason"] == "Not allowed (3 items)"
+    assert c["mo"].get("/api/moderation/users?q=ben").json()["users"][0]["warnings"] == 1
+
+    r = c["mo"].post("/api/moderation/items/restore", json={"ids": [b1["id"], b2["id"], cara["id"]]})
+    assert r.json() == {"restored": 3}
+    mine = {i["id"] for i in c["ben"].get("/api/media").json()["items"]}
+    assert {b1["id"], b2["id"]} <= mine and b3["id"] not in mine
+
+
 def test_uploads_wait_for_review_too(people):
     ids, c = people
     r = c["ben"].post("/api/media/upload", files={"file": ("brought-in.png", _png(), "image/png")})

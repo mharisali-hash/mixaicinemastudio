@@ -6,6 +6,7 @@ import type { ReviewItem, RightsOverview, User } from '@/lib/types'
 import { NoticeBanner } from '@/components/shell/NoticeBanner'
 import { FeatureGate } from '@/components/shell/FeatureGate'
 import { HeldPage, ModerationLogPage, PeoplePage, ReviewPage } from './ModerationPages'
+import { useToasts } from '@/stores/toasts'
 import { RightsPage } from './RightsPage'
 import { AdminLayout } from './shared'
 
@@ -88,6 +89,51 @@ describe('Moderation', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Switch off' }))
     await waitFor(() => expect(calls.find((c) => c.path === '/moderation/users/ben/adult-off')?.body).toEqual({ reason: 'Used a real photo', email: false }))
     expect(screen.queryByRole('button', { name: /Allow adult again/ })).not.toBeInTheDocument()
+  })
+
+  it('selects everything shown and removes it with one reason', async () => {
+    const calls = mockApi((method, path) => {
+      if (path === '/moderation/items') return { items: [item('a'), item('b')], next: null }
+      if (path === '/moderation/users') return { warn_limit: 3, users: [] }
+      if (method === 'POST') return { removed: 2 }
+    })
+    renderAt('/admin/review', [{ path: '/admin/review', element: <ReviewPage /> }], (qc) => qc.setQueryData(['me'], manager))
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Select all 2 shown' }))
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Remove 2/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/one warning per owner/)).toBeInTheDocument()
+    await user.selectOptions(dialog.getByLabelText('Reason'), 'Spam or misuse of the studio')
+    await user.click(dialog.getByRole('button', { name: 'Remove 2' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/moderation/items/remove')?.body).toEqual({ ids: ['a', 'b'], reason: 'Spam or misuse of the studio', warn: true, email: false }),
+    )
+  })
+
+  it('releases held pictures in bulk, each shown once ticked, after one confirm', async () => {
+    const held = (id: string, name: string) => ({
+      id, kind: 'image', media_type: 'image/png', prompt: `picture ${id}`, why: '', age: 20, held_at: null,
+      created_at: '2026-11-22T10:00:00Z', adult: false, owner: { id, email: `${id}@example.com`, name }, file_url: `/api/moderation/held/${id}/file`,
+    })
+    const calls = mockApi((method, path) => {
+      if (path === '/moderation/held') return { items: [held('g1', 'Ben'), held('g2', 'Cara')] }
+      if (method === 'POST') return { done: ['g1'], failed: [{ id: 'g2', error: 'The held file is missing' }] }
+    })
+    renderAt('/admin/held', [{ path: '/admin/held', element: <HeldPage /> }], (qc) => qc.setQueryData(['me'], admin))
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Select the picture by Ben' }))
+    expect(screen.getByRole('img', { name: 'picture g1' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'picture g2' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 2' }))
+    expect(screen.getByRole('img', { name: 'picture g2' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Release 2/ }))
+    const ask = within(await screen.findByRole('alertdialog'))
+    expect(ask.getByText(/looked at every one/)).toBeInTheDocument()
+    await user.click(ask.getByRole('button', { name: 'Yes, release 2' }))
+    await waitFor(() => expect(calls.find((c) => c.path === '/moderation/held/release')?.body).toEqual({ ids: ['g1', 'g2'] }))
+    await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain("Released 1, 1 didn't go"))
   })
 
   it('held pictures stay blurred until shown, and release or delete', async () => {

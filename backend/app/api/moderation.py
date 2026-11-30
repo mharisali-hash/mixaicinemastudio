@@ -1,5 +1,6 @@
 """Moderation screens (contract v42): the review queue, people, and the log. Admins and managers; everyone else
 gets a 404. Every route checks the item or person is within the moderator's reach (app.moderation.reach)."""
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,6 +19,7 @@ from app.content_policy import adult_mode
 from app.security import CurrentUser, require_admin, require_moderator, session_only
 
 router = APIRouter(prefix="/moderation", tags=["moderation"])
+log = logging.getLogger("mixai.moderation")
 
 
 class IdsIn(BaseModel):
@@ -64,6 +66,26 @@ def reviewed(body: IdsIn, db: Session = Depends(get_db), cur: CurrentUser = Depe
     n = mod.mark_reviewed(db, cur, body.ids)
     db.commit()
     return {"reviewed": n}
+
+
+class RemoveManyIn(RemoveIn):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/items/remove")
+@session_only
+def remove_many(body: RemoveManyIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_moderator)):
+    n = mod.remove_many(db, cur, body.ids, body.reason.strip(), warn=body.warn, email=body.email)
+    db.commit()
+    return {"removed": n}
+
+
+@router.post("/items/restore")
+@session_only
+def restore_many(body: IdsIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_moderator)):
+    n = mod.restore_many(db, cur, body.ids)
+    db.commit()
+    return {"restored": n}
 
 
 @router.post("/items/{item_id}/remove")
@@ -206,6 +228,34 @@ def held_file(gen_id: str, db: Session = Depends(get_db), _: CurrentUser = Depen
     media_type = g.params["held"].get("media_type")
     release(db)
     return FileResponse(path, media_type=media_type or None, headers={"Cache-Control": "private, no-store"})
+
+
+def _each_held(db: Session, ids: list[str], act) -> dict:
+    # one commit per picture: a missing file on one shouldn't undo the forty released before it
+    done, failed = [], []
+    for gen_id in dict.fromkeys(ids):
+        try:
+            act(mod.held_generation(db, gen_id))
+            db.commit()
+            done.append(gen_id)
+        except Exception as e:
+            db.rollback()
+            if not isinstance(e, HTTPException):
+                log.exception("held %s: bulk action failed", gen_id)
+            failed.append({"id": gen_id, "error": e.detail if isinstance(e, HTTPException) else "Something went wrong"})
+    return {"done": done, "failed": failed}
+
+
+@router.post("/held/release")
+@session_only
+def held_release_many(body: IdsIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_admin)):
+    return _each_held(db, body.ids, lambda g: mod.release_held(db, cur, g))
+
+
+@router.post("/held/delete")
+@session_only
+def held_delete_many(body: IdsIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_admin)):
+    return _each_held(db, body.ids, lambda g: mod.delete_held(db, cur, g))
 
 
 @router.post("/held/{gen_id}/release")

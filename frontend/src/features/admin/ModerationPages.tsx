@@ -14,7 +14,7 @@ import { EmptyState, ErrorState } from '@/components/studio/states'
 import { qk } from '@/hooks/keys'
 import { api } from '@/lib/api'
 import { useMe } from '@/hooks/useAuth'
-import type { HeldItem, ModPerson, ReviewItem, ReviewState } from '@/lib/types'
+import type { HeldBulkResult, HeldItem, ModPerson, ReviewItem, ReviewState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Notice } from '@/features/auth/AuthLayout'
 import { announce } from '@/stores/ui'
@@ -46,9 +46,11 @@ export interface ReasonResult {
 }
 
 /** One dialog for every moderation action: a reason (required, except to lift a hold), and whether to email. */
-function ReasonDialog({ mode, who, open, onOpenChange, onSubmit, pending, error }: {
+function ReasonDialog({ mode, who, count, open, onOpenChange, onSubmit, pending, error }: {
   mode: ReasonMode
   who: string
+  // removing several at once: the wording is about their owners, not one person
+  count?: number
   open: boolean
   onOpenChange: (o: boolean) => void
   onSubmit: (r: ReasonResult) => void
@@ -66,9 +68,11 @@ function ReasonDialog({ mode, who, open, onOpenChange, onSubmit, pending, error 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-describedby="reason-desc">
         <DialogHeader>
-          <DialogTitle>{t.title}</DialogTitle>
+          <DialogTitle>{count ? `Remove ${count} items` : t.title}</DialogTitle>
           <DialogDescription id="reason-desc">
-            {mode === 'block'
+            {count
+              ? 'Each owner sees your reason once in the app. Counted as a warning, it is one warning per owner, however many of theirs you remove.'
+              : mode === 'block'
               ? `${who} will still be able to sign in and download their work, but not make anything until the hold is lifted. They see your reason.`
               : mode === 'unblock'
                 ? `${who} can create again straight away.`
@@ -114,7 +118,7 @@ function ReasonDialog({ mode, who, open, onOpenChange, onSubmit, pending, error 
               Cancel
             </Button>
             <Button type="submit" variant={t.tone} loading={pending} disabled={needsReason && reason.length < 3}>
-              {t.action}
+              {count ? `Remove ${count}` : t.action}
             </Button>
           </DialogFooter>
         </form>
@@ -123,7 +127,7 @@ function ReasonDialog({ mode, who, open, onOpenChange, onSubmit, pending, error 
   )
 }
 
-function useModAction<T>(fn: (arg: T) => Promise<unknown>, done: (arg: T) => string) {
+function useModAction<T, R = unknown>(fn: (arg: T) => Promise<R>, done: (arg: T) => string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
@@ -269,7 +273,17 @@ export function ReviewPage() {
     () => 'Warning sent',
   )
   const restore = useModAction((id: string) => api.moderation.restore(id), () => 'Item put back')
+  const removeMany = useModAction(
+    ({ ids, r }: { ids: string[]; r: ReasonResult }) => api.moderation.removeMany(ids, { reason: r.reason, warn: r.warn, email: r.email }),
+    ({ ids }) => `${ids.length} items removed`,
+  )
+  const restoreMany = useModAction((ids: string[]) => api.moderation.restoreMany(ids), (ids) => `${ids.length} items put back`)
+  const [removingMany, setRemovingMany] = useState(false)
   const toggle = (id: string, on: boolean) => setSelected((s) => (on ? [...s, id] : s.filter((x) => x !== id)))
+  const picked = list.filter((it) => selected.includes(it.id))
+  const pickedLive = picked.filter((it) => !it.removed_at).map((it) => it.id)
+  const pickedRemoved = picked.filter((it) => it.removed_at).map((it) => it.id)
+  const allShown = list.length > 0 && picked.length === list.length
 
   return (
     <AdminPage id="review-title" title="Review" intro="What people have made, newest first. Mark what's fine to clear it, or remove what breaks the rules.">
@@ -305,17 +319,41 @@ export function ReviewPage() {
         </label>
       </div>
 
-      {selected.length > 0 && (
-        <div role="toolbar" aria-label="Selected items" className="sticky top-12 z-10 flex items-center gap-2 rounded-[8px] border border-studio-border bg-studio-panel px-3 py-2">
-          <span className="text-body">{selected.length} selected</span>
-          <Button size="sm" loading={reviewed.isPending} onClick={() => reviewed.mutate(selected, { onSuccess: () => setSelected([]) })}>
-            <Check aria-hidden /> Looks fine
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
-            Clear
-          </Button>
+      {list.length > 0 && (
+        <div role="toolbar" aria-label="Selected items" className="sticky top-12 z-10 flex flex-wrap items-center gap-2 rounded-[8px] border border-studio-border bg-studio-panel px-3 py-2">
+          <label className="flex items-center gap-2 text-body">
+            <input
+              type="checkbox"
+              className="size-4 accent-studio-accent"
+              checked={allShown}
+              aria-label={`Select all ${list.length} shown`}
+              onChange={(e) => setSelected(e.target.checked ? list.map((it) => it.id) : [])}
+            />
+            {picked.length ? `${picked.length} selected` : `Select all ${list.length} shown`}
+          </label>
+          {picked.length > 0 && (
+            <>
+              <Button size="sm" loading={reviewed.isPending} onClick={() => reviewed.mutate(picked.map((it) => it.id), { onSuccess: () => setSelected([]) })}>
+                <Check aria-hidden /> Looks fine
+              </Button>
+              {pickedLive.length > 0 && (
+                <Button size="sm" variant="ghost" onClick={() => setRemovingMany(true)}>
+                  <Trash2 aria-hidden /> Remove {pickedLive.length}
+                </Button>
+              )}
+              {pickedRemoved.length > 0 && (
+                <Button size="sm" variant="ghost" loading={restoreMany.isPending} onClick={() => restoreMany.mutate(pickedRemoved, { onSuccess: () => setSelected([]) })}>
+                  <Undo2 aria-hidden /> Put back {pickedRemoved.length}
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
+                Clear
+              </Button>
+            </>
+          )}
         </div>
       )}
+      {(reviewed.error || restoreMany.error) && <Notice>{(reviewed.error ?? restoreMany.error)?.message}</Notice>}
 
       {items.isError ? (
         <ErrorState error={items.error} onRetry={() => items.refetch()} />
@@ -362,6 +400,28 @@ export function ReviewPage() {
             acting.mode === 'remove'
               ? remove.mutate({ id: acting.item.id, r }, { onSuccess: () => setActing(null) })
               : warn.mutate({ item: acting.item, r }, { onSuccess: () => setActing(null) })
+          }
+        />
+      )}
+      {removingMany && (
+        <ReasonDialog
+          mode="remove"
+          who=""
+          count={pickedLive.length}
+          open
+          onOpenChange={(o) => !o && setRemovingMany(false)}
+          pending={removeMany.isPending}
+          error={removeMany.error as Error | null}
+          onSubmit={(r) =>
+            removeMany.mutate(
+              { ids: pickedLive, r },
+              {
+                onSuccess: () => {
+                  setRemovingMany(false)
+                  setSelected([])
+                },
+              },
+            )
           }
         />
       )}
@@ -513,19 +573,27 @@ export function PeoplePage() {
 
 // ---------------------------------------------------------------- held by the age check
 
-function HeldCard({ item, onRelease, onDelete, pending }: {
+function HeldCard({ item, onRelease, onDelete, pending, selected, onToggle, showAll }: {
   item: HeldItem
   onRelease: () => void
   onDelete: () => void
   pending: boolean
+  selected: boolean
+  onToggle: (on: boolean) => void
+  showAll: boolean
 }) {
-  // blurred until someone chooses to look: most of these are adults the check misjudged, but not all
-  const [shown, setShown] = useState(false)
+  // blurred until someone chooses to look: most of these are adults the check misjudged, but not all. Ticking one
+  // shows it too, so nothing gets released in bulk without having been seen
+  const [looked, setLooked] = useState(false)
+  const shown = looked || selected || showAll
   const video = (item.media_type ?? '').startsWith('video/')
   const who = item.owner ? item.owner.name || item.owner.email : 'Unknown'
   return (
-    <li className="flex flex-col overflow-hidden rounded-[8px] border border-studio-border bg-studio-raised">
+    <li className={cn('flex flex-col overflow-hidden rounded-[8px] border bg-studio-raised', selected ? 'border-studio-accent' : 'border-studio-border')}>
       <div className="relative aspect-square overflow-hidden bg-studio-panel">
+        <label className="absolute left-2 top-2 z-10 flex size-7 items-center justify-center rounded-[6px] bg-studio-panel/90">
+          <input type="checkbox" className="size-4 accent-studio-accent" checked={selected} onChange={(e) => onToggle(e.target.checked)} aria-label={`Select the picture by ${who}`} />
+        </label>
         {video ? (
           <video src={item.file_url} controls={shown} muted className={cn('size-full object-cover', !shown && 'scale-110 blur-2xl')} />
         ) : (
@@ -534,7 +602,7 @@ function HeldCard({ item, onRelease, onDelete, pending }: {
         {!shown && (
           <button
             type="button"
-            onClick={() => setShown(true)}
+            onClick={() => setLooked(true)}
             className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-studio-darkroom/40 text-body text-studio-on-dark focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-studio-gold/50"
           >
             <Eye aria-hidden className="size-5" />
@@ -577,7 +645,29 @@ export function HeldPage() {
   const push = useToasts((s) => s.push)
   const release = useModAction((id: string) => api.moderation.release(id), () => 'Released')
   const remove = useModAction((id: string) => api.moderation.deleteHeld(id), () => 'Deleted')
+  const [selected, setSelected] = useState<string[]>([])
+  const [showAll, setShowAll] = useState(false)
+  const [bulk, setBulk] = useState<'release' | 'delete' | null>(null)
+  const releaseMany = useModAction((ids: string[]) => api.moderation.releaseMany(ids), (ids) => `${ids.length} released`)
+  const removeMany = useModAction((ids: string[]) => api.moderation.deleteHeldMany(ids), (ids) => `${ids.length} deleted`)
   const list = held.data?.items ?? []
+  const picked = list.filter((it) => selected.includes(it.id)).map((it) => it.id)
+  const toggle = (id: string, on: boolean) => setSelected((s) => (on ? [...s, id] : s.filter((x) => x !== id)))
+  const many = (verb: 'Released' | 'Deleted') => ({
+    onSuccess: (r: HeldBulkResult) => {
+      setBulk(null)
+      setSelected([])
+      push(
+        r.failed.length
+          ? { title: `${verb} ${r.done.length}, ${r.failed.length} didn't go`, detail: r.failed[0].error, tone: 'failed' as const }
+          : { title: `${verb} ${r.done.length}`, detail: verb === 'Released' ? 'Each is back where it was made.' : 'Their owners see that our team took them out.', tone: 'done' as const },
+      )
+    },
+    onError: (e: Error) => {
+      setBulk(null)
+      push({ title: 'That didn’t work', detail: e.message, tone: 'failed' })
+    },
+  })
   return (
     <AdminPage
       id="held-title"
@@ -585,6 +675,37 @@ export function HeldPage() {
       intro="Pictures the age check wasn't sure about. Look, then release the ones that show adults or delete the rest. A released picture goes back where it was made: the Library, or its bulk batch."
     >
       {(release.error || remove.error) && <Notice>{(release.error ?? remove.error)?.message}</Notice>}
+      {list.length > 0 && (
+        <div role="toolbar" aria-label="Selected pictures" className="sticky top-12 z-10 flex flex-wrap items-center gap-2 rounded-[8px] border border-studio-border bg-studio-panel px-3 py-2">
+          <label className="flex items-center gap-2 text-body">
+            <input
+              type="checkbox"
+              className="size-4 accent-studio-accent"
+              checked={picked.length === list.length}
+              aria-label={`Select all ${list.length}`}
+              onChange={(e) => setSelected(e.target.checked ? list.map((it) => it.id) : [])}
+            />
+            {picked.length ? `${picked.length} selected` : `Select all ${list.length}`}
+          </label>
+          <label className="flex items-center gap-2 text-body">
+            <input type="checkbox" className="size-4 accent-studio-accent" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+            Show all pictures
+          </label>
+          {picked.length > 0 && (
+            <>
+              <Button size="sm" onClick={() => setBulk('release')} disabled={releaseMany.isPending || removeMany.isPending}>
+                <Check aria-hidden /> Release {picked.length}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setBulk('delete')} disabled={releaseMany.isPending || removeMany.isPending}>
+                <Trash2 aria-hidden /> Delete {picked.length}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
+                Clear
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       {held.isError ? (
         <ErrorState error={held.error} onRetry={() => held.refetch()} />
       ) : held.isPending ? (
@@ -602,6 +723,9 @@ export function HeldPage() {
               pending={release.isPending || remove.isPending}
               onRelease={() => setReleasing(it)}
               onDelete={() => setDeleting(it)}
+              selected={selected.includes(it.id)}
+              onToggle={(on) => toggle(it.id, on)}
+              showAll={showAll}
             />
           ))}
         </ul>
@@ -634,6 +758,23 @@ export function HeldPage() {
             },
           })
         }
+      />
+      <ConfirmDialog
+        open={bulk === 'release'}
+        onOpenChange={(o) => !o && setBulk(null)}
+        title={`Release ${picked.length} pictures?`}
+        description="You confirm you have looked at every one and everyone in them is an adult (18 or older). Each goes back where it was made, and your name is recorded in the audit log for each."
+        confirmLabel={`Yes, release ${picked.length}`}
+        onConfirm={() => releaseMany.mutate(picked, many('Released'))}
+      />
+      <ConfirmDialog
+        open={bulk === 'delete'}
+        onOpenChange={(o) => !o && setBulk(null)}
+        title={`Delete ${picked.length} pictures?`}
+        description="They're removed for good, and their owners see that our team took them out."
+        confirmLabel={`Delete ${picked.length}`}
+        tone="danger"
+        onConfirm={() => removeMany.mutate(picked, many('Deleted'))}
       />
     </AdminPage>
   )
