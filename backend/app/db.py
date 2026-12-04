@@ -1,4 +1,5 @@
 import logging
+import sys
 import threading
 import time
 import traceback
@@ -39,6 +40,17 @@ def _where() -> str:
     return " <- ".join(f"{name(p)}:{f.lineno} {f.name}" for f, p in reversed(frames[-4:])) or "unknown"
 
 
+def _now_at(thread_id: int) -> str:
+    # where it began says who opened the write; this says what it's doing instead of committing. On 3 Dec three
+    # holds of 6-14 min began in a progress commit, which on its face can't last more than a moment
+    frame = sys._current_frames().get(thread_id)
+    if frame is None:
+        return "(thread gone)"
+    # innermost first, library frames included: a hang inside httpx or sqlite3 is the interesting part
+    return " <- ".join(f"{f.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{f.lineno} {f.name}"
+                       for f in reversed(traceback.extract_stack(frame)[-8:]))
+
+
 def _watch_writes(eng) -> None:
     """Who holds SQLite's single write lock, and for how long. Only one writer at a time; everyone else waits up to
     BUSY_S and then fails with "database is locked", so a slow writer shows up as other jobs failing. This names
@@ -50,7 +62,7 @@ def _watch_writes(eng) -> None:
         key = id(conn.connection.dbapi_connection)
         if key not in _open_writes and statement.lstrip()[:6].upper() in ("INSERT", "UPDATE", "DELETE"):
             with _writes_lock:
-                _open_writes[key] = [time.monotonic(), _where(), False]
+                _open_writes[key] = [time.monotonic(), _where(), False, threading.get_ident()]
 
     def _ended(dbapi_conn):
         with _writes_lock:
@@ -74,7 +86,8 @@ def _watch_writes(eng) -> None:
                     w[2] = True
             for w in stuck:
                 log.error("the database write lock has been held for %.0f s and is still held; other writers "
-                          "will fail with 'database is locked'. It began at %s", now - w[0], w[1])
+                          "will fail with 'database is locked'. It began at %s; the thread holding it is now at %s",
+                          now - w[0], w[1], _now_at(w[3]))
 
     threading.Thread(target=_watchdog, name="db-write-watch", daemon=True).start()
 

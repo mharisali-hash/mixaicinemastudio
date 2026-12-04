@@ -49,12 +49,12 @@ def free_mib(index: int) -> int | None:
         return None
 
 
-def ensure_vram(lane: str | None, need_gb: float, label: str = "the runner") -> None:
+def ensure_vram(lane: str | None, need_gb: float, label: str = "the runner", force: bool = False) -> None:
     """ComfyUI keeps its models resident; ask the worker's own ComfyUI to let go when the card is too full."""
-    if need_gb <= 0:
+    if need_gb <= 0 and not force:
         return
     free = free_mib(gpu_index(lane))
-    if free is None or free >= need_gb * 1024:
+    if not force and (free is None or free >= need_gb * 1024):
         return
     urls = get_settings().comfy_urls_for(lane)
     if not urls:
@@ -69,14 +69,39 @@ def ensure_vram(lane: str | None, need_gb: float, label: str = "the runner") -> 
         log.warning("ComfyUI /free failed: %s", e)
 
 
+def _out_of_memory(e: RunnerError) -> bool:
+    # the runner's own error line only: a stderr tail can mention OOM from a step it got past
+    s = str(e).split("\n", 1)[0].lower()
+    return "out of memory" in s or "outofmemoryerror" in s
+
+
 def run(runner: str, venv: str, job: dict, *, lane: str | None = None,
         progress: Callable[[float, str], None] | None = None, need_gb: float = 0.0,
         timeout: float | None = None, python: str | None = None) -> dict:
-    script = RUNNERS_DIR / f"{runner}.py"
     exe = python or str(python_for(venv))
     if python is None and not Path(exe).is_file():
         raise RunnerError(f"The {venv} venv isn't installed on this machine ({exe})")
     ensure_vram(lane, need_gb, runner)
+    try:
+        return _run_once(runner, exe, job, lane, progress, timeout)
+    except RunnerError as e:
+        if not _out_of_memory(e):
+            raise
+        # the free-memory check passed, then the card filled up anyway: ComfyUI picked up a picture (bulk borrows
+        # the video GPU) or an LLM loaded. A story died this way with 12.8 GB held by ComfyUI (2 Dec). Make room
+        # for real, then one more go
+        from app import gpu_memory
+
+        log.warning("%s ran out of GPU memory; freeing ComfyUI and the LLM, then retrying once", runner)
+        ensure_vram(lane, need_gb, runner, force=True)
+        gpu_memory.unload_ollama()
+        if progress is not None:
+            progress(0.0, "Freeing GPU memory and trying again")
+        return _run_once(runner, exe, job, lane, progress, timeout)
+
+
+def _run_once(runner: str, exe: str, job: dict, lane: str | None, progress, timeout: float | None) -> dict:
+    script = RUNNERS_DIR / f"{runner}.py"
     timeout = timeout or get_settings().audio_runner_timeout_s
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(gpu_index(lane)), "PYTHONUNBUFFERED": "1",
            "PYTHONIOENCODING": "utf-8"}

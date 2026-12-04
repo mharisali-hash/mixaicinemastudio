@@ -660,3 +660,14 @@ def test_mcp_makes_a_sample_with_files(client, anon, llm):
     assert m.call_json("get_print_design", design_id=more["design_id"])["status"] == "done"
     with SessionLocal() as db:
         assert db.query(AdCampaign).filter(AdCampaign.kind == "print").count() == 2
+
+
+def test_cover_crop_never_starts_below_zero():
+    # 100x126 into 997x1411: the height fits to the last float bit and used to come out at -1.4e-14
+    from PIL import Image as _Im
+
+    from app.print_studio.raster import crop_box
+
+    box = crop_box(100, 126, 997, 1411, 0.5, 1.0)
+    assert min(box) >= 0 and box[2] <= 100 and box[3] <= 126
+    _Im.new("RGB", (100, 126)).resize((997, 1411), box=box)

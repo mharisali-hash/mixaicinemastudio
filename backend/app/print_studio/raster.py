@@ -69,9 +69,11 @@ def shape_mask(w: int, h: int, shape: str, radius: float = 0.0, stroke: float = 
 def crop_box(sw: int, sh: int, bw: float, bh: float, fx: float, fy: float) -> tuple[float, float, float, float]:
     """The part of a sw x sh picture a cover fit shows in a bw x bh box, the focus point kept in view."""
     s = max(bw / sw, bh / sh)
-    cw, ch = bw / s, bh / s
-    x = (sw - cw) * min(1.0, max(0.0, fx))
-    y = (sh - ch) * min(1.0, max(0.0, fy))
+    # the fitting side comes out as sw (or sh) give or take a float's last bit, and Pillow refuses a crop box
+    # that starts a hair below zero ("box offset can't be negative", a print job on 4 Dec)
+    cw, ch = min(sw, bw / s), min(sh, bh / s)
+    x = max(0.0, (sw - cw) * min(1.0, max(0.0, fx)))
+    y = max(0.0, (sh - ch) * min(1.0, max(0.0, fy)))
     return x, y, x + cw, y + ch
 
 

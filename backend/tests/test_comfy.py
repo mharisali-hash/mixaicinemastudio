@@ -438,3 +438,27 @@ def test_driver_waits_for_comfyui_to_come_up(monkeypatch):
 
 async def _noop():
     return None
+
+
+def test_a_slow_history_answer_is_waited_out_not_failed(monkeypatch):
+    # ComfyUI busy loading the next model took over a minute to answer /history (four lost pictures, 29 Nov-3 Dec)
+    import asyncio as _aio
+
+    import httpx as _httpx
+
+    from app.drivers import comfy_client as cc
+
+    monkeypatch.setattr(cc, "POLL_EVERY", 0.0)
+    calls = {"n": 0}
+
+    def server(req):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise _httpx.ReadTimeout("busy", request=req)
+        return _httpx.Response(200, json={"p1": {"status": {"completed": True}, "outputs": {"9": {}}}})
+
+    async def go():
+        async with cc.ComfyClient("http://comfy.test", transport=_httpx.MockTransport(server), websocket=False) as c:
+            return await c._finish("p1")
+
+    assert _aio.run(go())["status"]["completed"] and calls["n"] == 3

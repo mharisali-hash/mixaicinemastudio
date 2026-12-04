@@ -152,9 +152,13 @@ def handle(ctx) -> dict:
         if not _other_work(ctx):
             # nothing else for this worker to do: watch here rather than spin through the queue
             deadline = time.monotonic() + POLL_S
+            beat_at = 0.0
             while time.monotonic() < deadline:
                 time.sleep(1.0)
-                ctx.progress(ctx.job.progress)
+                # a write a second just to say "still here" kept SQLite's one write lock busy for everyone else
+                if time.monotonic() - beat_at >= 5.0:
+                    ctx.progress(ctx.job.progress)
+                    beat_at = time.monotonic()
                 if len(_in_flight(db, batch.id)) < len(live) or _other_work(ctx):
                     break
             if len(_in_flight(db, batch.id)) < len(live):

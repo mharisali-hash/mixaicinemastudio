@@ -326,10 +326,26 @@ class ComfyClient:
                 except Exception:
                     pass
 
-    async def _finish(self, prompt_id: str) -> dict:
+    async def _patient_history(self, prompt_id: str, report: OnProgress | None = None) -> dict | None:
+        # a busy ComfyUI (a big model loading, the next prompt starting) can take over a minute to answer
+        # /history; four finished pictures were thrown away on a ReadTimeout here (29 Nov - 3 Dec)
+        down_since = None
+        while True:
+            try:
+                return await self.history(prompt_id)
+            except httpx.HTTPError as e:
+                down_since = down_since or time.monotonic()
+                if time.monotonic() - down_since > DOWN_GRACE_S:
+                    raise ComfyError(f"ComfyUI stopped responding while finishing this job ({e.__class__.__name__}). "
+                                     "Check that ComfyUI is up, then retry.") from e
+                if report:
+                    report(0.99, "ComfyUI is busy, collecting the resultâ€¦")
+                await asyncio.sleep(POLL_EVERY)
+
+    async def _finish(self, prompt_id: str, report: OnProgress | None = None) -> dict:
         # history is written right after the success message; give it a moment
         for _ in range(10):
-            entry = await self.history(prompt_id)
+            entry = await self._patient_history(prompt_id, report)
             if entry and (entry.get("status", {}).get("completed") or entry.get("outputs")):
                 err = history_error(entry)
                 if err:
@@ -367,7 +383,7 @@ class ComfyClient:
                 if time.monotonic() - down_since > DOWN_GRACE_S:
                     raise ComfyError(f"ComfyUI stopped responding while running this job ({e.__class__.__name__}). "
                                      "Check that ComfyUI is up, then retry.") from e
-                report(0.5, "ComfyUI not responding, waiting…")
+                report(0.5, "ComfyUI not responding, waitingâ€¦")
                 await asyncio.sleep(POLL_EVERY)
                 continue
             if entry:
@@ -399,9 +415,12 @@ class ComfyClient:
                 # belt and braces: a missed 'executing: None' must not hang us forever
                 if time.monotonic() - last_history_check > 15:
                     last_history_check = time.monotonic()
-                    entry = await self.history(prompt_id)
+                    try:
+                        entry = await self.history(prompt_id)
+                    except httpx.HTTPError:
+                        continue  # busy, not gone: the socket or the next check will tell
                     if entry and (entry.get("status", {}).get("completed") or history_error(entry)):
-                        return await self._finish(prompt_id)
+                        return await self._finish(prompt_id, report)
                     if not entry and not await self._still_queued(prompt_id):
                         # quiet socket and the job is nowhere: let the poller confirm and report it
                         return await self._wait_poll(prompt_id, report, deadline)
@@ -423,7 +442,7 @@ class ComfyClient:
             elif mtype == "executing":
                 nid = data.get("node")
                 if nid is None and data.get("prompt_id") == prompt_id:
-                    return await self._finish(prompt_id)
+                    return await self._finish(prompt_id, report)
                 if nid is not None:
                     tracker.node_started(str(nid), titles.get(str(nid), str(nid)))
                     report(tracker.fraction(), tracker.label)
@@ -436,7 +455,7 @@ class ComfyClient:
                 report(tracker.fraction(), f"{tracker.label} {val}/{mx}")
                 last_tick = time.monotonic()
             elif mtype == "execution_success":
-                return await self._finish(prompt_id)
+                return await self._finish(prompt_id, report)
             elif mtype == "execution_error":
                 raise ComfyError(format_exec_error(data))
             elif mtype == "execution_interrupted":

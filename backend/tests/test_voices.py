@@ -642,3 +642,32 @@ def test_runner_io_protocol_with_the_real_helper(tmp_path):
     r = subprocess.run([sys.executable, str(script)], input='{"a": 3}', capture_output=True, text=True, timeout=30)
     assert r.stdout.splitlines() == ['{"progress": 0.5, "message": "half"}', '{"done": {"got": 3}}']
     assert "library chatter" in r.stderr
+
+
+def test_a_runner_that_runs_out_of_gpu_memory_gets_room_and_one_more_go(runners, monkeypatch, tmp_path):
+    from app import gpu_memory
+
+    flag = tmp_path / "tried"
+    oom = runners("oom", f"""
+        import json, pathlib, sys
+        json.load(sys.stdin)
+        f = pathlib.Path({str(flag)!r})
+        if not f.exists():
+            f.write_text("1")
+            print(json.dumps({{"error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 24.00 MiB"}}))
+            sys.exit(1)
+        print(json.dumps({{"done": {{"ok": True}}}}))
+    """)
+    freed = []
+    monkeypatch.setattr(venv_runner, "ensure_vram", lambda lane, need, label="", force=False: freed.append(force))
+    monkeypatch.setattr(gpu_memory, "unload_ollama", lambda *a, **k: freed.append("llm") or [])
+    assert venv_runner.run(oom, "any", {}, lane="video", need_gb=4, python=sys.executable) == {"ok": True}
+    assert freed == [False, True, "llm"]
+    # still out of memory after that: the error stands
+    flag.unlink()
+    always = runners("always", """
+        import json
+        print(json.dumps({"error": "torch.OutOfMemoryError: CUDA out of memory"}))
+    """)
+    with pytest.raises(venv_runner.RunnerError, match="out of memory"):
+        venv_runner.run(always, "any", {}, python=sys.executable)
