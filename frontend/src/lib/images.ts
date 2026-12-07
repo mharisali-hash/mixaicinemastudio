@@ -144,12 +144,22 @@ export function placeSources(current: string[], incoming: string[], max = MAX_ED
 // An @-mention token, @[Mara](character:id), is not a slot.
 const SLOT = /(?<!@)\[[^\]\n]{1,40}\](?!\()/g
 
-export const placeholdersIn = (text: string) => [...new Set(text.match(SLOT) ?? [])]
+// A bracket that has a whole line to itself is a section heading in a long pasted prompt
+// ("[ROLE & TASK]"), not a blank to fill in.
+const isHeading = (text: string, at: number, len: number) => {
+  const start = text.lastIndexOf('\n', at - 1) + 1
+  const nl = text.indexOf('\n', at + len)
+  return !text.slice(start, at).trim() && !text.slice(at + len, nl < 0 ? undefined : nl).trim()
+}
+
+const slotsIn = (text: string) => [...text.matchAll(SLOT)].filter((m) => !isHeading(text, m.index!, m[0].length))
+
+export const placeholdersIn = (text: string) => [...new Set(slotsIn(text).map((m) => m[0]))]
 
 export function splitPlaceholders(text: string): { text: string; slot: boolean }[] {
   const out: { text: string; slot: boolean }[] = []
   let last = 0
-  for (const m of text.matchAll(SLOT)) {
+  for (const m of slotsIn(text)) {
     if (m.index! > last) out.push({ text: text.slice(last, m.index), slot: false })
     out.push({ text: m[0], slot: true })
     last = m.index! + m[0].length

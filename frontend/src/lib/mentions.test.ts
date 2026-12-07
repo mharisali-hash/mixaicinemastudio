@@ -64,3 +64,10 @@ describe('mention tokens', () => {
     expect(placeholdersIn('@[Mara](character:c1) holds a [product]')).toEqual(['[product]'])
   })
 })
+
+describe('placeholders', () => {
+  it('leaves out section headings on a line of their own', () => {
+    const prompt = '[ROLE & TASK]\nShoot a [product] on a table.\n  [BATCH DIRECTIVE]  \n[TITLE] in gold'
+    expect(placeholdersIn(prompt)).toEqual(['[product]', '[TITLE]'])
+  })
+})
