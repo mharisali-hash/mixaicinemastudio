@@ -45,7 +45,7 @@ def test_the_prompt_is_tied_to_the_start_pictures_person(monkeypatch):
     assert seen["images"] == 2 and "walks to the window" in seen["text"]
     assert g.prompt.startswith("One continuous shot of the same person throughout: a woman in her 30s")
     assert "she walks to the window and sits down" in g.prompt  # the person's own words, untouched
-    assert g.prompt.endswith("seated by the window, facing the camera, medium shot.")
+    assert g.prompt.endswith("seated by the window, facing the camera, medium shot.")  # not alone: no extra rule
     assert g.params["journey"]["status"] == "done"
 
     before = g.prompt
@@ -64,3 +64,11 @@ def test_no_vision_leaves_the_prompt_alone(monkeypatch):
     g = gen()
     fj.run_in_job(Ctx(), g)
     assert g.prompt == "she walks to the window and sits down" and g.params["journey"]["status"] == "skipped"
+
+
+def test_a_lone_person_keeps_the_shot_to_themselves(monkeypatch):
+    pictures(monkeypatch, {"subject": "a woman in a teal kurta", "start": "chopping tomatoes",
+                           "end": "seated at the table with tea", "alone": True})
+    g = gen()
+    fj.run_in_job(Ctx(), g)
+    assert g.prompt.endswith("no one else enters or appears at any point.")

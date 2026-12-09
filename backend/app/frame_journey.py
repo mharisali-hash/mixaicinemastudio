@@ -30,6 +30,7 @@ class Journey(BaseModel):
     subject: str = ""
     start: str = ""
     end: str = ""
+    alone: bool = False
 
     _t = field_validator("subject", "start", "end", mode="before")(lambda cls, v: _line(v))
 
@@ -43,7 +44,8 @@ def messages(first: Image.Image, last: Image.Image, action: str) -> list[dict]:
         "age, face, hair, skin tone, build, and every item of clothing with its colour. No names.\n"
         "start: where they are and what they are doing in picture 1, and the setting.\n"
         "end: their pose, position and the framing in picture 2, as the same person finishing the action.\n"
-        'Reply as JSON {"subject": "...", "start": "...", "end": "..."}.'
+        "alone: true when this person is the only one in both pictures.\n"
+        'Reply as JSON {"subject": "...", "start": "...", "end": "...", "alone": true}.'
     )
     return [{"role": "system", "content": "You describe film frames for a video model. Answer only with JSON."},
             {"role": "user", "content": text, "images": [b64(first), b64(last)]}]
@@ -53,6 +55,9 @@ def compose(prompt: str, j: Journey) -> str:
     """One continuous shot: the person, the opening, the user's words untouched, the ending."""
     lead = f"One continuous shot of the same person throughout: {j.subject}. It opens on {j.start}."
     tail = f"The same person, unchanged, ends the shot like this: {j.end}."
+    if j.alone:
+        # without it LTX sometimes walks a helper in to do part of the action (a cup put down for her, 9 Dec)
+        tail += " They are alone: no one else enters or appears at any point."
     return f"{lead} {prompt.strip()} {tail}"
 
 
