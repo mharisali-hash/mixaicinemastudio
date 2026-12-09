@@ -363,6 +363,11 @@ def handle_generate(ctx: JobContext) -> dict:
 
         run_in_job(ctx, gen)
 
+    if ((gen.params or {}).get("journey") or {}).get("status") == "pending":
+        from app import frame_journey
+
+        frame_journey.run_in_job(ctx, gen)
+
     if (gen.params or {}).get("model") == "ideogram4":
         from app import ideogram_caption
 

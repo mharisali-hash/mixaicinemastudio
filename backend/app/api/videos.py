@@ -101,6 +101,8 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     if end is not None:
         # long clips pin it on the last chunk (longtake.run_take)
         params["last_frame_id"] = end.id
+        # the worker ties the prompt to the start picture's person (app.frame_journey)
+        params["journey"] = {"status": "pending"}
     if body.negative:
         params["negative"] = body.negative.strip()
     if long_take:
