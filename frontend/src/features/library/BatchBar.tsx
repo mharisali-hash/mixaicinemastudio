@@ -44,6 +44,10 @@ export function BatchBar({ selected, total, busy, onSelectAll, onClear, onMove, 
   const n = selected.length
   const fromProjects = selected.filter((m) => m.origin === 'project').length
   const own = n - fromProjects
+  // a project's finished film can be deleted here; its stills stay inside the project
+  const films = selected.filter((m) => m.origin === 'project' && m.kind === 'video').length
+  const deletable = own + films
+  const kept = fromProjects - films
   const close = () => setDialog(null)
 
   return (
@@ -81,7 +85,7 @@ export function BatchBar({ selected, total, busy, onSelectAll, onClear, onMove, 
         <Tag aria-hidden />
         Tag
       </Button>
-      <Button size="sm" variant="danger" disabled={busy || !own} onClick={() => setDialog('delete')}>
+      <Button size="sm" variant="danger" disabled={busy || !deletable} onClick={() => setDialog('delete')}>
         <Trash2 aria-hidden />
         Delete
       </Button>
@@ -89,14 +93,14 @@ export function BatchBar({ selected, total, busy, onSelectAll, onClear, onMove, 
       <ConfirmDialog
         open={dialog === 'delete'}
         onOpenChange={(o) => !o && close()}
-        title={`Delete ${plural(own, 'item')}?`}
+        title={`Delete ${plural(deletable, 'item')}?`}
         description={
           <>
             They go from your library with all their versions. This can't be undone.
-            {fromProjects > 0 && ` ${plural(fromProjects, 'project result')} will be left alone; change ${fromProjects === 1 ? 'it' : 'them'} inside the project.`}
+            {kept > 0 && ` ${plural(kept, 'project picture')} will be left alone; change ${kept === 1 ? 'it' : 'them'} inside the project.`}
           </>
         }
-        confirmLabel={`Delete ${plural(own, 'item')}`}
+        confirmLabel={`Delete ${plural(deletable, 'item')}`}
         tone="danger"
         onConfirm={() => {
           close()

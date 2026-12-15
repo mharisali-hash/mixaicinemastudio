@@ -61,7 +61,7 @@ def get_batch(db: Session, batch_id: str) -> BulkBatch:
 def counts(db: Session, batch_id: str) -> dict[str, int]:
     rows = db.execute(select(BulkItem.status, func.count()).where(BulkItem.batch_id == batch_id)
                       .group_by(BulkItem.status)).all()
-    out = {s: 0 for s in ("uploaded", "queued", "running", "done", "failed", "cancelled")}
+    out = {s: 0 for s in ("uploaded", "queued", "running", "done", "review", "failed", "cancelled")}
     out.update({s: n for s, n in rows})
     out["total"] = sum(n for _, n in rows)
     return out
@@ -93,6 +93,11 @@ def clean_options(action: str, raw: dict, *, admin_text_check=True) -> dict:
             screen(f"Remove {opts['words']}")
     else:
         opts["feather"] = round(max(0.0, min(20.0, float(raw.get("feather", 0.6) or 0))), 2)
+    if action in ("edit", "remove"):
+        from app.bulk.check import clean as clean_check
+
+        if rule := clean_check(raw.get("check")):
+            opts["check"] = rule
     opts["keywords"] = " ".join(str(raw.get("keywords") or "").split())[:PROMPT_MAX]
     return opts
 
@@ -250,8 +255,11 @@ def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation)
                     title=PurePosixPath(item.filename).stem[:300], tags=[], width=w, height=h)
     db.add(out)
     db.flush()
+    seed = opts.get("seed")
+    if seed is not None and item.attempts:
+        seed = (seed + item.attempts) % 2**31  # a remake after a failed check needs a different picture
     g = enqueue_generation(db, workspace_id=batch.workspace_id, project_id=None, target_type="media",
-                           target_id=out.id, kind="image", prompt=text, params=params, seed=opts.get("seed"))
+                           target_id=out.id, kind="image", prompt=text, params=params, seed=seed)
     out.generation_id = g.id
     return db.get(Job, g.job_id)
 
@@ -327,10 +335,48 @@ def sync_item(db: Session, item: BulkItem, job: Job) -> None:
         item.status, item.error = "done", None
         item.result_gen_id = g.id if g is not None else None
         item.prompt_used = (g.prompt if g is not None else None) or None
+        verdict = ((g.params or {}).get("bulk_check") if g is not None else None) or {}
+        if verdict.get("ok") is False:
+            _failed_check(db, item, g, verdict)
     elif job.status == "failed":
         item.status, item.error = "failed", (job.error or "Failed")[:2000]
     else:
         item.status = "cancelled"
+
+
+REMAKES = 1  # after a failed check: one more go with another seed, then a person looks
+
+
+def _failed_check(db: Session, item: BulkItem, g: Generation, verdict: dict) -> None:
+    batch = db.get(BulkBatch, item.batch_id)
+    said = f"The check answered {verdict.get('answer')} to: {verdict.get('question')}"
+    # LaMa gives the same picture every time, and a preview's verdict is for the admin to see
+    if batch is not None and batch.action == "edit" and not item.sample and item.attempts <= REMAKES:
+        out = db.get(MediaItem, g.target_id) if g.target_type == "media" else None
+        if out is not None and out.workspace_id == batch.workspace_id:
+            lib.delete_item(db, out)
+        item.status, item.error, item.job_id, item.finished_at = "uploaded", None, None, None
+        item.result_gen_id = item.prompt_used = None
+        return
+    item.status, item.error = "review", said[:2000]
+
+
+def keep(db: Session, item: BulkItem) -> None:
+    if item.status != "review":
+        raise HTTPException(409, "Only a picture waiting for review can be kept")
+    item.status, item.error = "done", None
+
+
+def remake(db: Session, batch: BulkBatch, item: BulkItem) -> None:
+    if item.status != "review":
+        raise HTTPException(409, "Only a picture waiting for review can be remade")
+    g = db.get(Generation, item.result_gen_id or "")
+    out = db.get(MediaItem, g.target_id) if g is not None and g.target_type == "media" else None
+    if out is not None and out.workspace_id == batch.workspace_id:
+        lib.delete_item(db, out)
+    item.status, item.error, item.job_id, item.finished_at = "uploaded", None, None, None
+    item.result_gen_id = item.prompt_used = None
+    item.sample = False
 
 
 COMFY_DOWN = "no healthy ComfyUI"  # app.drivers.comfy_client.pick_client, after the driver's start wait

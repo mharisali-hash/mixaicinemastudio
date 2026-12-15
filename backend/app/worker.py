@@ -472,6 +472,11 @@ def handle_generate(ctx: JobContext) -> dict:
             abs_path.unlink(missing_ok=True)
             raise RuntimeError(why)
     content_policy.check_after(ctx, gen, abs_path, result.media_type)
+    if (gen.params or {}).get("bulk") and result.media_type.startswith("image/"):
+        # an admin bulk run may ask one yes/no question of every picture (app.bulk.check)
+        from app.bulk import check as bulk_check
+
+        bulk_check.run(ctx, gen, abs_path)
     gen.file_path = rel_path
     gen.media_type = result.media_type
     gen.status = "ready"

@@ -113,7 +113,7 @@ describe('multi-select and the batch bar', () => {
     await user.click(within(screen.getByRole('toolbar', { name: 'Selection actions' })).getByRole('button', { name: 'Delete' }))
     const confirm = screen.getByRole('alertdialog')
     expect(confirm).toHaveTextContent('Delete 1 item?')
-    expect(confirm).toHaveTextContent('1 project result will be left alone')
+    expect(confirm).toHaveTextContent('1 project picture will be left alone')
     await user.click(within(confirm).getByRole('button', { name: 'Delete 1 item' }))
     await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ path: '/media/batch', body: { action: 'delete', refs: ['a', 'gen:c'], options: {} } })))
     expect(await screen.findByText(/Deleted 1 item\. 1 skipped: Project results are changed inside their project/)).toBeInTheDocument()

@@ -998,6 +998,10 @@ class ImageGenerateIn(BaseModel):
     aspect: ImageAspect = Field("1:1", description="Output shape, about 1 megapixel")
     count: int = Field(1, ge=1, le=8, description="Pictures to make. Each is its own Library item; on the fast "
                                                   "models they are drawn together under one job")
+    set_size: int | None = Field(None, ge=2, le=100, description="Make this many separate pictures, each a "
+                                 "different version of the prompt, in a new folder. count is ignored when set")
+    with_sheet: bool = Field(False, description="With set_size: one more picture, all of the set's pictures "
+                                                "laid out on a single sheet once they're done")
     style: str | None = Field(None, description="A style id from GET /api/images/options")
     seed: int | None = Field(None, ge=0, le=2**31 - 1, description=_SEED)
     batch_index: int | None = Field(None, ge=0, le=7, description="With a seed and count 1: make the picture that "
@@ -1030,7 +1034,7 @@ class ImageEditIn(BaseModel):
     prompt_enhanced: bool = Field(False, description="The instruction was already corrected; skip that step")
     aspect: ImageAspect | None = Field(None, description="Empty keeps the first picture's shape")
     count: int = Field(1, ge=1, le=4)
-    set_size: int | None = Field(None, ge=2, le=25, description="Make this many separate pictures, each a "
+    set_size: int | None = Field(None, ge=2, le=100, description="Make this many separate pictures, each a "
                                  "different version of the instruction (a new expression, angle, light...), "
                                  "in a new folder. count is ignored when this is set")
     with_sheet: bool = Field(False, description="With set_size: one more picture, all of the set's pictures "

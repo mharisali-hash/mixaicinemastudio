@@ -65,12 +65,12 @@ describe('tile menu per item type', () => {
     expect(names).toContain('Rename')
   })
 
-  it('project video: no image tools, and "Manage in project" instead of rename/delete', async () => {
+  it('project video: no image tools, and "Manage in project" instead of rename, and it can be deleted', async () => {
     show(media('r', { title: 'Full film', kind: 'video', origin: 'project', project_id: 'p1', duration_s: 65 }))
     const { menu, names } = await menuItems('Full film')
     expect(names).not.toContain('Edit')
     expect(names).not.toContain('Image to Image')
-    expect(names).not.toContain('Delete')
+    expect(names).toContain('Delete')
     expect(names).not.toContain('Rename')
     expect(names).toContain('Upscale…')
     expect(within(menu).getByRole('menuitem', { name: 'Manage in project' })).toHaveAttribute('href', '/projects/p1/output')

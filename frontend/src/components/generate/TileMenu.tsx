@@ -222,14 +222,23 @@ export function TileMenu({
           </DropdownMenuItem>
         )}
         {project ? (
-          item.project_id && (
-            <DropdownMenuItem asChild>
-              <Link to={projectLink(item)}>
-                <ExternalLink aria-hidden />
-                Manage in project
-              </Link>
-            </DropdownMenuItem>
-          )
+          <>
+            {item.project_id && (
+              <DropdownMenuItem asChild>
+                <Link to={projectLink(item)}>
+                  <ExternalLink aria-hidden />
+                  Manage in project
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {/* a project's finished film can go from here; its stills are managed inside the project */}
+            {item.kind === 'video' && (
+              <DropdownMenuItem onSelect={() => h.remove(item)} className="text-studio-danger">
+                <Trash2 aria-hidden />
+                Delete
+              </DropdownMenuItem>
+            )}
+          </>
         ) : (
           <>
             <DropdownMenuItem onSelect={() => h.rename(item)}>

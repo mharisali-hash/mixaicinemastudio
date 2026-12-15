@@ -279,9 +279,29 @@ def list_items(batch_id: str, status: str | None = None, after: int = 0, limit: 
     out = [{"id": i.id, "seq": i.seq, "filename": i.filename, "status": i.status, "error": i.error,
             "instruction": i.instruction, "keywords": i.keywords, "prompt_used": i.prompt_used, "sample": i.sample,
             "source_url": _thumb(i.source_gen_id, i.id, batch_id, "source"),
-            "result_url": _thumb(i.result_gen_id, i.id, batch_id, "result") if i.status == "done" else None}
+            "result_url": _thumb(i.result_gen_id, i.id, batch_id, "result") if i.status in ("done", "review") else None}
            for i in rows]
     return {"items": out, "next": rows[-1].seq if len(rows) == limit else None}
+
+
+@router.post("/{batch_id}/items/{item_id}/{verdict}")
+@session_only
+def review_item(batch_id: str, item_id: str, verdict: Literal["keep", "remake"], db: Session = Depends(get_db),
+                cur: CurrentUser = Depends(require_admin)):
+    """A picture the check set aside: keep it as it is, or make it again (straight away if the batch is done)."""
+    b = bs.get_batch(db, batch_id)
+    item = db.get(BulkItem, item_id)
+    if item is None or item.batch_id != batch_id:
+        raise HTTPException(404, "Not found")
+    if verdict == "keep":
+        bs.keep(db, item)
+    else:
+        bs.remake(db, b, item)
+        if b.status in ("done", "running"):
+            bs.start(db, b)
+    audit.record(db, cur.user, f"bulk_{verdict}", "bulk_batch", b.id, item=item.id)
+    db.commit()
+    return _out(db, b)
 
 
 @router.get("/{batch_id}/items/{item_id}/{which}")

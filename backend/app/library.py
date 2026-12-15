@@ -463,6 +463,19 @@ def delete_item(db: Session, item: MediaItem) -> None:
             log.warning("couldn't delete %s", rel)
 
 
+def delete_render(db: Session, g: Generation) -> None:
+    """A finished film of a project, from the Video Library. Its project, shots and takes stay; a later
+    version of the same film keeps its own row, and an upscale of this one now hangs off what it came from."""
+    db.execute(update(Generation).where(Generation.parent_id == g.id).values(parent_id=g.parent_id))
+    rel = g.file_path
+    db.delete(g)
+    db.flush()
+    if rel:
+        src = get_settings().data_dir / rel
+        src.unlink(missing_ok=True)
+        thumbs.remove_for(src)
+
+
 def _dims_of(g: Generation) -> tuple[int | None, int | None, float | None]:
     p = g.params or {}
     if (g.media_type or "").startswith("model/"):

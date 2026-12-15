@@ -40,8 +40,9 @@ describe('image payloads', () => {
     expect(sheetCount('collage with 16 different photos')).toBe(16)
     expect(sheetCount('a sheet of 4 images')).toBeNull()
     expect(sheetCount('25 distinct images of the same person')).toBeNull()
-    expect(sheetCount('a grid of 40 pictures')).toBeNull()
-    expect(editPayload(['a'], 'x', 1, null, undefined, 40)).toMatchObject({ set_size: 25 })
+    expect(sheetCount('a grid of 40 pictures')).toBe(40)
+    expect(sheetCount('a grid of 150 pictures')).toBeNull()
+    expect(editPayload(['a'], 'x', 1, null, undefined, 40)).toMatchObject({ set_size: 40 })
   })
 
   it('finds [placeholders] for templates', () => {
@@ -116,6 +117,25 @@ describe('Create Image page', () => {
 
     await user.click(within(bar).getByRole('button', { name: 'Edit Fox' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/image/edit?sources=m1')
+  })
+
+  it('makes a set of up to 100 separate pictures from one prompt', async () => {
+    const calls = mockApi((method, path) => {
+      if (path === '/media') return { items: [] }
+      if (path === '/prompt-templates') return []
+      if (method === 'POST' && path === '/images/generate') return { items: [], jobs: [job('s1', { type: 'edit_set' })] }
+    })
+    renderAt('/image/generate', [{ path: '/image/generate', element: <ImageGeneratePage /> }])
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox', { name: 'Describe the image' }), 'a red fox in the snow')
+    const chip = await openChip(user, 'Count')
+    await user.click(within(chip).getByRole('switch', { name: 'Separate pictures' }))
+    await user.click(within(chip).getByRole('button', { name: '100' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: /Make 100 pictures/ }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path === '/images/generate')?.body).toMatchObject({ prompt: 'a red fox in the snow', set_size: 100 }),
+    )
   })
 })
 
@@ -192,7 +212,7 @@ describe('Edit Image page', () => {
     expect(calls.find((c) => c.method === 'POST' && c.path === '/images/edit')?.body).toMatchObject({ source_ids: ['a'], set_size: 25, with_sheet: true })
   })
 
-  it('caps the set size picker at 25 and turns back to variations', async () => {
+  it('caps the set size picker at 100 and turns back to variations', async () => {
     mockApi((_m, path) => (path === '/media' ? { items: [] } : undefined))
     renderAt('/image/edit', [{ path: '/image/edit', element: <ImageEditPage /> }])
     const user = userEvent.setup()
@@ -202,11 +222,11 @@ describe('Edit Image page', () => {
     const box = within(chip).getByRole('spinbutton', { name: 'How many' })
     expect(box).toHaveValue(9)
     await user.clear(box)
-    await user.type(box, '40')
+    await user.type(box, '400')
     await user.tab()
-    expect(box).toHaveValue(25)
-    await user.click(within(chip).getByRole('button', { name: '16' }))
-    expect(within(chip).getByRole('button', { name: '16' })).toHaveAttribute('aria-pressed', 'true')
+    expect(box).toHaveValue(100)
+    await user.click(within(chip).getByRole('button', { name: '50' }))
+    expect(within(chip).getByRole('button', { name: '50' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(within(chip).getByRole('switch', { name: 'Separate pictures' }))
     expect(within(chip).getByRole('radio', { name: '2 images' })).toBeInTheDocument()
   })

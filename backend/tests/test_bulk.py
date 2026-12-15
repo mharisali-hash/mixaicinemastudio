@@ -397,3 +397,69 @@ def test_comfyui_down_pauses_the_batch_and_puts_pictures_back(client, fast_drive
     drain(fast_driver)
     out = client.get(f"/api/admin/bulk/{bid}").json()
     assert out["status"] == "done" and out["counts"]["done"] == 5
+
+
+@pytest.fixture
+def eye(monkeypatch):
+    """The bulk check's vision model, answering whatever the test says."""
+    from types import SimpleNamespace
+
+    from app.bulk import check as bc
+
+    said = {"answer": "yes", "asked": []}
+
+    def fake(role, msgs, **kw):
+        said["asked"].append(msgs[-1]["content"])
+        return SimpleNamespace(data=bc.Answer(answer=said["answer"]))
+    monkeypatch.setattr(bc, "vision_model", lambda: "qwen-vl")
+    monkeypatch.setattr(bc, "chat_sync", fake)
+    return said
+
+
+def test_check_each_picture_remakes_once_then_sets_aside(client, fast_driver, eye):
+    bid = make_batch(client, check={"question": "Is any man still visible?", "fail_on": "yes"})
+    assert client.get(f"/api/admin/bulk/{bid}").json()["options"]["check"] == {
+        "question": "Is any man still visible?", "fail_on": "yes"}
+    fill(client, bid, 3)
+    client.post(f"/api/admin/bulk/{bid}/run")
+    drain(fast_driver)
+    out = client.get(f"/api/admin/bulk/{bid}").json()
+    assert out["status"] == "done" and out["counts"]["review"] == 3 and out["counts"]["done"] == 0
+    # every picture was made twice (the remake had its own try), then left for a person
+    assert len(eye["asked"]) == 6 and "Is any man still visible?" in eye["asked"][0]
+    rows = items(bid)
+    assert all(i.attempts == 2 and "answered yes" in i.error for i in rows)
+    with SessionLocal() as db:
+        # the failed first goes don't linger in the hidden workspace
+        assert len(db.scalars(select(MediaItem).where(MediaItem.origin == "generated")).all()) == 3
+    listed = client.get(f"/api/admin/bulk/{bid}/items", params={"status": "review"}).json()["items"]
+    assert len(listed) == 3 and all(i["result_url"] for i in listed)
+
+    # a person decides: keep one, remake another (this time it passes)
+    a, b, _ = rows
+    assert client.post(f"/api/admin/bulk/{bid}/items/{a.id}/keep").json()["counts"]["done"] == 1
+    eye["answer"] = "no"
+    assert client.post(f"/api/admin/bulk/{bid}/items/{b.id}/remake").json()["status"] == "running"
+    drain(fast_driver)
+    out = client.get(f"/api/admin/bulk/{bid}").json()
+    assert out["counts"]["done"] == 2 and out["counts"]["review"] == 1
+    assert client.post(f"/api/admin/bulk/{bid}/items/{a.id}/keep").status_code == 409
+
+
+def test_check_without_an_eye_lets_the_pictures_stand(client, fast_driver, monkeypatch):
+    from app.bulk import check as bc
+
+    monkeypatch.setattr(bc, "vision_model", lambda: None)
+    bid = make_batch(client, check={"question": "Is the sky orange?", "fail_on": "no"})
+    fill(client, bid, 2)
+    client.post(f"/api/admin/bulk/{bid}/run")
+    drain(fast_driver)
+    assert client.get(f"/api/admin/bulk/{bid}").json()["counts"]["done"] == 2
+
+
+def test_check_option_is_kept_only_where_it_makes_sense():
+    assert bs.clean_options("edit", {"instruction": "x", "check": {"question": "  Any men? ", "fail_on": "maybe"}},
+                            admin_text_check=False)["check"] == {"question": "Any men?", "fail_on": "yes"}
+    assert "check" not in bs.clean_options("edit", {"instruction": "x", "check": {"question": " "}},
+                                           admin_text_check=False)
+    assert "check" not in bs.clean_options("cutout", {"check": {"question": "Any men?"}})

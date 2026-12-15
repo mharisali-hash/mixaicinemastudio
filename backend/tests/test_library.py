@@ -12,7 +12,7 @@ from app.api.events import collect_changes
 from app.config import get_settings
 from app.db import SessionLocal
 from app.drivers.comfy import plan_generation
-from app.models import Generation, Job, MediaItem, utcnow
+from app.models import Generation, Job, MediaItem, Project, utcnow
 from app.workflows import build
 from tests.test_storyboard import _approved, _run_all
 from tests.test_upscale import film, small_segments  # noqa: F401  (fixtures)
@@ -186,8 +186,14 @@ def test_library_filters_project_rows_and_pagination(client, project, character,
 
     detail = client.get(f"/api/media/{new}").json()
     assert detail["origin"] == "project" and [v["id"] for v in detail["versions"]] == [new, old]
-    assert client.delete(f"/api/media/{new}").status_code == 409
+    assert client.delete(f"/api/media/{portrait['id']}").status_code == 409  # stills stay in the project
     assert client.patch(f"/api/media/{portrait['id']}", json={"title": "x"}).status_code == 409
+    # a finished film can go from the Library; the earlier version of it shows again
+    assert client.delete(f"/api/media/{new}").status_code == 204
+    films = client.get("/api/media", params={"origin": "project", "kind": "video"}).json()["items"]
+    assert [i["id"] for i in films] == [old]
+    with SessionLocal() as db:
+        assert db.get(Generation, new) is None and db.get(Project, project["id"]) is not None
     assert client.get("/api/media/not-a-uuid").status_code == 404
 
     path = get_settings().data_dir / Path(a["media_url"].removeprefix("/api/media/"))

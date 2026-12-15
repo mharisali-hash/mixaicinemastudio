@@ -152,6 +152,13 @@ def patch_media(media_id: str, body: MediaPatch, db: Session = Depends(get_db),
 
 @router.delete("/media/{media_id}", status_code=204)
 def delete_media(media_id: str, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    found = lib.project_row(db, cur.workspace_id, media_id) if _UUID.match(media_id) else None
+    if found is not None and found[0].kind == "render":
+        # a project's finished film; its stills stay managed inside the project
+        lib.delete_render(db, found[0])
+        org.forget(db, cur.workspace_id, [media_id])
+        db.commit()
+        return Response(status_code=204)
     item = _owned_item(db, media_id, cur.workspace_id)
     if lib.in_use(db, item):
         raise HTTPException(409, lib.IN_USE)
@@ -286,6 +293,18 @@ def generate_images(body: ImageGenerateIn, db: Session = Depends(get_db), cur: C
     if speed:
         params["speed"] = speed.id
     prompt, params = brand.apply_to_request(db, cur.workspace_id, body.brand_kit_id, prompt, params)
+    if body.set_size:
+        if body.set_size > get_settings().edit_set_max:
+            raise HTTPException(422, f"A set holds at most {get_settings().edit_set_max} pictures")
+        params["created_by"] = {**params["created_by"], "flow": "image_generate_set"}
+        job, items = edit_set.create(
+            db, cur.workspace_id, n=body.set_size, title=title, text=mentioned.prompt.strip(),
+            preamble=mn.ref_preamble(mentioned.ref_labels), params=params,
+            seed=body.seed if body.seed is not None else new_seed(), into=into, sheet=body.with_sheet,
+            mode="new", style=body.style)
+        db.commit()
+        return ImageBatchOut(items=lib.items_out(db, items), jobs=[job_out(job)], model_resolved=model.id,
+                             magic_prompt=magic)
     if body.batch_index:
         if body.count != 1 or body.seed is None:
             raise HTTPException(422, "batch_index needs a seed and a count of 1")

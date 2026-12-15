@@ -285,6 +285,7 @@ function SettingsStep({ b, locked, onSaved }: { b: BulkBatch; locked: boolean; o
               </select>
             </div>
           )}
+          {b.action !== 'cutout' && <CheckField value={opts.check ?? null} onChange={(v) => set('check', v)} remakes={b.action === 'edit'} />}
           <div className="flex flex-col gap-1.5">
             <label htmlFor="bulk-keywords" className="section-label">
               Keywords for every caption
@@ -318,9 +319,46 @@ function SettingsStep({ b, locked, onSaved }: { b: BulkBatch; locked: boolean; o
   )
 }
 
+function CheckField({ value, onChange, remakes }: { value: BulkOptions['check']; onChange: (v: BulkOptions['check']) => void; remakes: boolean }) {
+  const on = value != null
+  return (
+    <div className="flex flex-col gap-2 rounded-[6px] border border-studio-border p-3">
+      <label className="flex items-center gap-2 text-body font-medium">
+        <input
+          type="checkbox"
+          className="size-4 accent-studio-accent"
+          checked={on}
+          onChange={(e) => onChange(e.target.checked ? { question: '', fail_on: 'yes' } : null)}
+          aria-describedby="bulk-check-help"
+        />
+        Check each picture
+      </label>
+      <p id="bulk-check-help" className="text-small text-studio-muted">
+        A yes/no question about every finished picture. {remakes ? 'A picture that fails is made once more with another seed; if it fails again it waits under Needs review.' : 'A picture that fails waits under Needs review.'}{' '}
+        Adds a few seconds per picture.
+      </p>
+      {on && (
+        <div className="flex flex-col gap-2">
+          <label htmlFor="bulk-check-q" className="section-label">
+            Question
+          </label>
+          <Input id="bulk-check-q" maxLength={300} placeholder="e.g. Is any man still visible?" value={value.question} onChange={(e) => onChange({ ...value, question: e.target.value })} />
+          <label htmlFor="bulk-check-fail" className="section-label">
+            The picture fails when the answer is
+          </label>
+          <select id="bulk-check-fail" className={cn(fieldClass, 'h-8 max-w-xs pr-7')} value={value.fail_on} onChange={(e) => onChange({ ...value, fail_on: e.target.value as 'yes' | 'no' })}>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- 3. try on three
 
-function Pair({ item, action, onOpen }: { item: BulkItem; action: BulkBatch['action']; onOpen: () => void }) {
+function Pair({ item, action, onOpen, onReview }: { item: BulkItem; action: BulkBatch['action']; onOpen: () => void; onReview?: (verdict: 'keep' | 'remake') => void }) {
   const busy = item.status === 'queued' || item.status === 'running'
   return (
     <figure className="flex flex-col gap-1.5">
@@ -346,8 +384,18 @@ function Pair({ item, action, onOpen }: { item: BulkItem; action: BulkBatch['act
       </button>
       <figcaption className="truncate text-small text-studio-muted" title={item.filename}>
         {item.filename}
-        {item.error && <span className="block text-studio-danger">{item.error}</span>}
+        {item.error && <span className={cn('block', item.status === 'review' ? 'text-studio-warning' : 'text-studio-danger')}>{item.error}</span>}
       </figcaption>
+      {item.status === 'review' && onReview && (
+        <div className="flex gap-1.5">
+          <Button size="sm" onClick={() => onReview('keep')} aria-label={`Keep ${item.filename}`}>
+            Keep
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onReview('remake')} aria-label={`Make ${item.filename} again`}>
+            Make again
+          </Button>
+        </div>
+      )}
     </figure>
   )
 }
@@ -390,6 +438,7 @@ function SamplesStep({ b, locked, onBusy }: { b: BulkBatch; locked: boolean; onB
 const FILTERS = [
   { value: '', label: 'All' },
   { value: 'done', label: 'Done' },
+  { value: 'review', label: 'Needs review' },
   { value: 'failed,cancelled', label: 'Failed' },
   { value: 'queued,running', label: 'Working' },
   { value: 'uploaded', label: 'Waiting' },
@@ -408,9 +457,17 @@ function RunStep({ b }: { b: BulkBatch }) {
     mutationFn: (what: 'run' | 'pause' | 'cancel' | 'retryFailed') => bulkApi[what](b.id),
     onSuccess: (out) => qc.setQueryData([...bulkKey, b.id], out),
   })
+  const review = useMutation({
+    mutationFn: ({ item, verdict }: { item: BulkItem; verdict: 'keep' | 'remake' }) => bulkApi.review(b.id, item.id, verdict),
+    onSuccess: (out, { item, verdict }) => {
+      qc.setQueryData([...bulkKey, b.id], out)
+      qc.invalidateQueries({ queryKey: [...bulkKey, b.id, 'items'] })
+      announce(verdict === 'keep' ? `Kept ${item.filename}.` : `Making ${item.filename} again.`)
+    },
+  })
   const [confirmCancel, setConfirmCancel] = useState(false)
   const c = b.counts
-  const ended = c.done + c.failed + c.cancelled
+  const ended = c.done + (c.review ?? 0) + c.failed + c.cancelled
   const eta = etaText(b)
   // a screen reader hears every fifty pictures, not every one
   const fifty = Math.floor(c.done / 50)
@@ -451,7 +508,7 @@ function RunStep({ b }: { b: BulkBatch }) {
           <Button onClick={() => act.mutate('retryFailed')}>Retry {n(c.failed + c.cancelled)} failed</Button>
         )}
       </div>
-      {act.error && <p className="text-small text-studio-danger" role="alert">{act.error.message}</p>}
+      {(act.error ?? review.error) && <p className="text-small text-studio-danger" role="alert">{(act.error ?? review.error)?.message}</p>}
       {b.status === 'paused' && b.note && (
         <p role="status" className="rounded-[6px] border border-studio-warning/40 bg-studio-warning/10 p-2.5 text-small">
           {b.note}{' '}
@@ -462,7 +519,7 @@ function RunStep({ b }: { b: BulkBatch }) {
       )}
       <Progress value={c.total ? ended / c.total : 0} label="Batch progress" />
       <p className="text-small tabular-nums text-studio-muted">
-        {n(c.done)} done · {n(c.failed)} failed · {n(c.queued + c.running)} working · {n(c.uploaded)} waiting
+        {n(c.done)} done{c.review ? ` · ${n(c.review)} need review` : ''} · {n(c.failed)} failed · {n(c.queued + c.running)} working · {n(c.uploaded)} waiting
         {eta && ` · ${eta}`}
       </p>
 
@@ -484,7 +541,7 @@ function RunStep({ b }: { b: BulkBatch }) {
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="Pictures">
           {rows.map((i, k) => (
             <li key={i.id}>
-              <Pair item={i} action={b.action} onOpen={() => setViewing(k)} />
+              <Pair item={i} action={b.action} onOpen={() => setViewing(k)} onReview={(verdict) => review.mutate({ item: i, verdict })} />
             </li>
           ))}
         </ul>

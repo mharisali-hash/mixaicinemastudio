@@ -123,7 +123,7 @@ def _top_up(ctx, batch: BulkBatch) -> int:
 
 def _tick(ctx, batch: BulkBatch) -> None:
     c = bs.counts(ctx.db, batch.id)
-    ended = c["done"] + c["failed"] + c["cancelled"]
+    ended = c["done"] + c["review"] + c["failed"] + c["cancelled"]
     live = _in_flight(ctx.db, batch.id)
     ctx.job.result = {"batch_id": batch.id, "counts": c, "waiting_on": [i.job_id for i in live if i.job_id],
                       "on_gpu": _lanes_in_use(ctx.db, live)}

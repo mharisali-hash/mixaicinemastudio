@@ -219,6 +219,11 @@ def media_batch(body: BatchIn, db: Session = Depends(get_db), cur: CurrentUser =
     if body.action == "delete":
         gone = []
         for r in found:
+            if not r.standalone and r.gen is not None and r.gen.kind == "render":
+                # a project's finished film goes like any video; its stills stay inside the project
+                lib.delete_render(db, r.gen)
+                gone.append(r.ref)
+                continue
             if not r.standalone:
                 out.skipped.append({"ref": r.ref, "reason": project_only})
                 continue

@@ -13,7 +13,7 @@ const admin: User = { id: 'u1', email: 'admin@mixai.local', display_name: 'Admin
 
 const batch = (extra: Partial<BulkBatch> = {}): BulkBatch => ({
   id: 'b1', name: 'Shoes', action: 'edit', options: { instruction: 'white background', magic_prompt: 'off', keywords: '' }, status: 'uploading',
-  counts: { total: 4200, uploaded: 4200, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }, run_job_id: null, eta_s: null,
+  counts: { total: 4200, uploaded: 4200, queued: 0, running: 0, done: 0, review: 0, failed: 0, cancelled: 0 }, run_job_id: null, eta_s: null,
   created_at: '2026-11-08T10:00:00Z', updated_at: '2026-11-08T10:00:00Z', ...extra,
 })
 
@@ -123,5 +123,32 @@ describe('Admin: Bulk', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Delete batch' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === '/admin/bulk/b1')).toBe(true))
     await screen.findByText('list')
+  })
+
+  it('checks each picture and lets a person keep or remake one set aside', async () => {
+    let current = batch({ status: 'done', counts: { ...batch().counts, uploaded: 0, done: 4199, review: 1 } })
+    const waiting = {
+      id: 'i9', seq: 9, filename: 'shoes/z.jpg', status: 'review', error: 'The check answered yes to: Is any man still visible?', instruction: null,
+      prompt_used: 'x', sample: false, source_url: '/api/admin/bulk/b1/items/i9/source', result_url: '/api/admin/bulk/b1/items/i9/result',
+    }
+    const calls = mockApi((method, path) => {
+      if (path === '/auth/me') return admin
+      if (path === '/admin/bulk/b1' && method === 'GET') return current
+      if (path === '/admin/bulk/b1' && method === 'PATCH') return current
+      if (path === '/admin/bulk/b1/items/i9/keep') return (current = batch({ status: 'done', counts: { ...current.counts, done: 4200, review: 0 } }))
+      if (path === '/admin/bulk/b1/items') return { items: [waiting], next: null }
+      if (path === '/admin/bulk/b1/exports') return { exports: [] }
+    })
+    renderAt('/admin/bulk/b1', [{ path: '/admin/bulk/:id', element: <BulkBatchPage /> }], (qc) => qc.setQueryData(['me'], admin))
+    expect(await screen.findByText(/4,199 done · 1 need review/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByLabelText('Check each picture'))
+    await user.type(screen.getByLabelText('Question'), 'Is any man still visible?')
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ options: { check: { question: 'Is any man still visible?', fail_on: 'yes' } } }))
+
+    await user.click(await screen.findByRole('button', { name: 'Keep shoes/z.jpg' }))
+    await screen.findByText(/4,200 done/)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/admin/bulk/b1/items/i9/keep')).toBe(true)
   })
 })

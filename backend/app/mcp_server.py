@@ -204,12 +204,19 @@ def generate_image(
     seed: Annotated[int | None, Field(ge=0, le=2**31 - 1)] = None,
     model: Annotated[str | None, Field(max_length=60, description="A model id, or empty for the default")] = None,
     part_of: Annotated[str | None, Field(max_length=80, description=PART_OF)] = None,
+    set_size: Annotated[int | None, Field(ge=2, le=100, description="A set: this many separate pictures, each a "
+                                                                    "different version of the prompt, in a new "
+                                                                    "folder. count is ignored")] = None,
+    with_sheet: Annotated[bool, Field(description="With set_size: also one picture with the whole set laid "
+                                                  "out on a single sheet")] = False,
 ) -> dict:
     """Make pictures from a text prompt. Returns the new Library items and their jobs: one per picture, or on
-    the fast models one job that makes several items at once (get_media on each item once it is done)."""
+    the fast models one job that makes several items at once (get_media on each item once it is done). With
+    set_size, one job makes the whole set: wait on it, then fetch each item with get_media."""
     with acting(ctx, "generate") as (db, cur):
         out = library.generate_images(ImageGenerateIn(prompt=prompt, aspect=aspect, count=count, negative=negative,
-                                                      style=style, seed=seed, model=model, part_of=part_of),
+                                                      style=style, seed=seed, model=model, part_of=part_of,
+                                                      set_size=set_size, with_sheet=with_sheet),
                                       db=db, cur=cur)
         return _batch(out, model=out.model_resolved)
 
@@ -227,7 +234,7 @@ def edit_image(
     count: Annotated[int, Field(ge=1, le=4, description="Variations: copies of the same edit that differ only "
                                                          "by chance")] = 1,
     seed: Annotated[int | None, Field(ge=0, le=2**31 - 1)] = None,
-    set_size: Annotated[int | None, Field(ge=2, le=25, description="A set: this many separate pictures, each a "
+    set_size: Annotated[int | None, Field(ge=2, le=100, description="A set: this many separate pictures, each a "
                                                                    "different version of the instruction (another "
                                                                    "expression, angle, light...), in a new folder. "
                                                                    "Use it for 'a sheet / grid of 9 expressions'. "

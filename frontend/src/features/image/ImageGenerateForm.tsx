@@ -28,7 +28,7 @@ import { useImageOptions } from '@/hooks/useMedia'
 import { useTemplates } from '@/hooks/useStudio'
 import { withBrand } from '@/lib/brand'
 import { localEstimate } from '@/lib/estimate'
-import { GENERATE_MAX_COUNT, IMAGE_ASPECTS, imagePayload, placeholdersIn, type ImageForm } from '@/lib/images'
+import { asksForSheet, GENERATE_MAX_COUNT, IMAGE_ASPECTS, imagePayload, placeholdersIn, type ImageForm } from '@/lib/images'
 import { defaultSpeed, has } from '@/lib/models'
 import { MENTION_REFS } from '@/lib/mentions'
 import { findStyle } from '@/lib/styles'
@@ -38,6 +38,7 @@ import type { ImageGenerateRequest, Template } from '@/lib/types'
 import { plural } from '@/lib/utils'
 import { announce } from '@/stores/ui'
 import { CountPicker, ImageAspectTiles } from './controls'
+import { SetSizePicker } from './SetSizePicker'
 
 export interface ImageRun {
   form: ImageForm
@@ -67,12 +68,16 @@ export function ImageGenerateForm({ initial, templateTitle, modelPicked, onRun, 
   const templates = useTemplates('image')
   const brand = useBrandChoice()
   const set = <K extends keyof ImageForm>(k: K, v: ImageForm[K]) => setForm((f) => ({ ...f, [k]: v }))
+  // a set: up to 100 separate pictures, each its own version of the prompt, made under one job
+  const [setSize, setSetSize] = useState<number | null>(null)
+  const made = setSize ?? form.count
+  const withSheet = !!setSize && asksForSheet(form.prompt)
   const { models, model, send, effective } = useDockModels('image', form.model, { prompt: form.prompt, count: form.count })
   const speed = model?.speeds?.find((s) => s.id === form.speed && s.available !== false) ?? defaultSpeed(model)
   const magic = useMagicPrompt(form.prompt, { kind: 'image', model: send?.id, style: form.style, brandKitId: brand.sendId })
   const estimate = useGenEstimate(
-    effective ? { kind: 'image', model: effective.id, ...(speed ? { speed: speed.id } : {}), count: form.count, ...sizeOf(form.aspect) } : null,
-    localEstimate(effective, { count: form.count, speed: speed?.id }),
+    effective ? { kind: 'image', model: effective.id, ...(speed ? { speed: speed.id } : {}), count: made, ...sizeOf(form.aspect) } : null,
+    localEstimate(effective, { count: made, speed: speed?.id }),
   )
 
   const slots = placeholdersIn(form.prompt)
@@ -93,8 +98,9 @@ export function ImageGenerateForm({ initial, templateTitle, modelPicked, onRun, 
 
   const submit = () => {
     if (blocked || pending) return
-    const body = withBrand({ ...imagePayload({ ...form, model: send?.id, speed: speed?.id }), ...magic.fields() }, brand.sendId)
-    const summary = [model?.label, form.aspect, plural(form.count, 'image'), styleLabel, brand.sendId ? `Brand: ${brand.kit?.name}` : null].filter(Boolean).join(' · ')
+    const set = setSize ? { set_size: setSize, ...(withSheet ? { with_sheet: true } : {}) } : {}
+    const body = withBrand({ ...imagePayload({ ...form, model: send?.id, speed: speed?.id }), ...set, ...magic.fields() }, brand.sendId)
+    const summary = [model?.label, form.aspect, setSize ? plural(setSize, 'separate picture') : plural(form.count, 'image'), styleLabel, brand.sendId ? `Brand: ${brand.kit?.name}` : null].filter(Boolean).join(' · ')
     onRun({ form: { ...form, model: model?.id, speed: speed?.id }, body, summary })
   }
 
@@ -189,8 +195,11 @@ export function ImageGenerateForm({ initial, templateTitle, modelPicked, onRun, 
           <AspectChip value={form.aspect}>
             <ImageAspectTiles value={form.aspect} onChange={(v) => v && set('aspect', v)} />
           </AspectChip>
-          <CountChip value={`×${form.count}`}>
-            <CountPicker value={form.count} onChange={(n) => set('count', n)} max={GENERATE_MAX_COUNT} />
+          <CountChip value={setSize ? `${setSize} separate` : `×${form.count}`}>
+            <div className="flex flex-col gap-4">
+              {!setSize && <CountPicker value={form.count} onChange={(n) => set('count', n)} max={GENERATE_MAX_COUNT} />}
+              <SetSizePicker value={setSize} onChange={setSetSize} of="prompt" />
+            </div>
           </CountChip>
           <StyleDockChip
             value={form.style}
@@ -236,7 +245,17 @@ export function ImageGenerateForm({ initial, templateTitle, modelPicked, onRun, 
       }
       magic={magic}
       error={error ? <ErrorState compact title="Couldn't start the images" error={error} /> : null}
-      footer={<GenerateButton verb="Generate" what={plural(form.count, 'image')} estimate={estimate} icon={<Wand2 aria-hidden />} blocked={blocked} pending={pending} />}
+      footer={
+        <GenerateButton
+          verb={setSize ? `Make ${plural(setSize, 'picture')}${withSheet ? ' + sheet' : ''}` : 'Generate'}
+          what={setSize ? null : plural(form.count, 'image')}
+          estimate={estimate}
+          icon={<Wand2 aria-hidden />}
+          blocked={blocked}
+          note={setSize ? 'Each picture lands in a new folder.' : undefined}
+          pending={pending}
+        />
+      }
       onSubmit={submit}
     />
   )

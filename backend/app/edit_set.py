@@ -1,7 +1,8 @@
-"""Image Edit sets: one instruction made into up to 25 separate pictures, each its own variation.
+"""Picture sets: one instruction or prompt made into up to 100 separate pictures, each its own variation.
 
 People ask the edit model for "a sheet of 25 expressions" and get one picture with 25 small faces. A set
-makes the 25 pictures instead. The request makes every tile up front (each with a waiting generation and
+makes the 25 pictures instead. Create Image uses the same machinery for its sets ("new" mode): the lines are
+whole picture prompts rather than edits of one photo. The request makes every tile up front (each with a waiting generation and
 no job yet) plus this one parent job, so the set is a single job for the jobs-at-once limit. The parent has
 the writer turn the instruction into one line per picture (built-in lists when it can't), then keeps a
 couple of the pictures on the image queue at a time, like the bulk orchestrator does. Each picture is an
@@ -46,6 +47,9 @@ EXPRESSIONS = [
 # what fits a head-and-shoulders set: over-the-shoulder and point-of-view need someone else in the frame
 CAMERA_SIZES = ["cu", "mcu", "ms", "ecu"]
 CAMERA_ANGLES = ["eye", "low", "high", "dutch", "overhead"]
+# a new picture can be framed any way
+SCENE_SIZES = ["ms", "ls", "cu", "mls", "ews", "mcu"]
+WRITE_AT_ONCE = 25  # lines per writer call: past this a small model starts repeating itself
 LIGHTING = [
     "Rembrandt lighting with a small triangle of light on the far cheek",
     "soft butterfly lighting from just above the lens",
@@ -76,6 +80,19 @@ def fallback_variants(n: int) -> list[str]:
     return out
 
 
+def fallback_scenes(prompt: str, n: int) -> list[str]:
+    """For a Create Image set: the prompt itself, framed and lit a different way each time."""
+    base = prompt.strip().rstrip(".")
+    out = []
+    for i in range(n):
+        size = SHOT_SIZES[SCENE_SIZES[i % len(SCENE_SIZES)]][3]
+        angle = ANGLES[CAMERA_ANGLES[(i // len(SCENE_SIZES)) % len(CAMERA_ANGLES)]][3]
+        # shifted every 30, or the light would fall back into step with the size after 60
+        light = LIGHTING[(i + i // 30) % len(LIGHTING)]
+        out.append(f"{base}. Shot as a {size}, {angle}, lit with {light}.")
+    return out
+
+
 def set_name(text: str) -> str:
     low = text.lower()
     for word in ("expression", "angle", "pose", "outfit", "hairstyle", "background", "lighting", "emotion"):
@@ -95,7 +112,8 @@ def set_name(text: str) -> str:
 # ---------------------------------------------------------------- the request
 
 def create(db: Session, workspace_id: str, *, n: int, title: str, text: str, preamble: str, params: dict,
-           seed: int, into: str | None, sheet: bool = False) -> tuple[Job, list[MediaItem]]:
+           seed: int, into: str | None, sheet: bool = False, mode: str = "edit",
+           style: str | None = None) -> tuple[Job, list[MediaItem]]:
     """The folder, n waiting tiles and the parent job. Nothing is queued for the GPU until the parent runs."""
     from app import organise
 
@@ -120,7 +138,8 @@ def create(db: Session, workspace_id: str, *, n: int, title: str, text: str, pre
         item.generation_id = g.id
         items.append(item)
         gens.append(g.id)
-    job.payload = {"generation_ids": gens, "folder_id": folder.id, "instruction": text, "preamble": preamble}
+    job.payload = {"generation_ids": gens, "folder_id": folder.id, "instruction": text, "preamble": preamble,
+                   "mode": mode, "style": style}
     if sheet:
         # one more tile: all the finished pictures on a single sheet, laid out once the last one is in
         item = MediaItem(id=new_id(), workspace_id=workspace_id, kind="image", origin="generated",
@@ -190,7 +209,24 @@ class _Versions(BaseModel):
     versions: list[str] = Field(default_factory=list)
 
 
-def _messages(instruction: str, n: int) -> list[dict]:
+def _messages(instruction: str, n: int, mode: str = "edit", avoid: list[str] | None = None) -> list[dict]:
+    taken = ""
+    if avoid:
+        # a big set is written in parts; each part has to stay clear of the lines already written
+        taken = " These are already written, so make every new one clearly different from them: " + " | ".join(
+            line[:160] for line in avoid[-WRITE_AT_ONCE:])
+    if mode == "new":
+        return [
+            {"role": "system", "content": (
+                f"You plan a set of {n} separate pictures from one picture request. The request may ask for a "
+                "sheet, grid or collage; ignore that, because every version becomes its own full picture. "
+                f"Write exactly {n} picture prompts, one per picture. Each keeps every wish in the request and "
+                "varies what the request wants varied; when it doesn't say, vary the pose, framing, moment and "
+                "setting details. Each is clearly different from all the others. Never mention a sheet, grid, "
+                "collage, panels or more than one picture. One to three plain sentences each." + taken + " "
+                'Answer as JSON: {"versions": ["...", "..."]}')},
+            {"role": "user", "content": instruction},
+        ]
     return [
         {"role": "system", "content": (
             f"You plan a set of {n} separate pictures, each made by editing the same photo. The request below may "
@@ -198,38 +234,47 @@ def _messages(instruction: str, n: int) -> list[dict]:
             f"Write exactly {n} short edit instructions, one per picture. Each one describes a single picture of "
             "the same person or subject, changes only what the request wants varied, keeps every other wish in "
             "the request, and is clearly different from all the others. Never mention a sheet, grid, collage, "
-            "panels or more than one picture. One or two plain sentences each. "
+            "panels or more than one picture. One or two plain sentences each." + taken + " "
             'Answer as JSON: {"versions": ["...", "..."]}')},
         {"role": "user", "content": instruction},
     ]
 
 
-def _clean(lines: list[str]) -> list[str]:
-    out, seen = [], set()
+def _clean(lines: list[str], mode: str = "edit", seen: set[str] | None = None) -> list[str]:
+    out, seen = [], set() if seen is None else seen
     for line in lines:
         line = " ".join(str(line).split()).strip(" -•")
         key = line.lower().rstrip(".")
         if not line or key in seen or _SHEET_WORDS.search(line):
             continue
         seen.add(key)
-        out.append(f"{line.rstrip('.')}. {SAME}")
+        out.append(f"{line.rstrip('.')}." if mode == "new" else f"{line.rstrip('.')}. {SAME}")
     return out
 
 
-def write_lines(instruction: str, n: int, tick=None) -> tuple[list[str], str]:
-    """n instructions and who wrote them: "writer", "lists", or "writer+lists" when it came up short."""
+def write_lines(instruction: str, n: int, tick=None, mode: str = "edit") -> tuple[list[str], str]:
+    """n lines and who wrote them: "writer", "lists", or "writer+lists" when it came up short. Up to
+    WRITE_AT_ONCE a call; a part that fails or comes back short ends the writing and the lists fill the rest."""
     from app.llm import LLMError, chat_sync
 
     got: list[str] = []
-    try:
-        res = chat_sync("creative", _messages(instruction, n), schema=_Versions, think=False, temperature=0.8,
-                        max_tokens=300 + 90 * n, tick=tick)
-        got = _clean(res.data.versions)[:n]
-    except (LLMError, ValueError) as e:
-        log.warning("edit set: the writer couldn't plan %d versions (%s); using the lists", n, e)
+    seen: set[str] = set()
+    while len(got) < n:
+        k = min(WRITE_AT_ONCE, n - len(got))
+        try:
+            res = chat_sync("creative", _messages(instruction, k, mode, got), schema=_Versions, think=False,
+                            temperature=0.8, max_tokens=300 + 90 * k, tick=tick)
+        except (LLMError, ValueError) as e:
+            log.warning("picture set: the writer couldn't plan %d versions (%s); using the lists", k, e)
+            break
+        part = _clean(res.data.versions, mode, seen)[:k]
+        got += part
+        if len(part) < k:
+            break
     if len(got) >= n:
-        return got, "writer"
-    rest = [line for line in fallback_variants(n) if line not in got][:n - len(got)]
+        return got[:n], "writer"
+    spare = fallback_scenes(instruction, n) if mode == "new" else fallback_variants(n)
+    rest = [line for line in spare if line not in got][:n - len(got)]
     return got + rest, "writer+lists" if got else "lists"
 
 
@@ -258,9 +303,12 @@ def _waiting(g: Generation) -> bool:
 def _start(db: Session, parent: Job, g: Generation, line: str) -> Job:
     from app import brand
 
+    from app import library as lib
+
     p = parent.payload or {}
     instruction = f"{p.get('preamble') or ''}{line}"
-    prompt = instruction
+    new = p.get("mode") == "new"
+    prompt = lib.styled_prompt(instruction, p.get("style")) if new else instruction
     kit_id = ((g.params or {}).get("brand") or {}).get("kit_id")
     kit = brand.get_kit(db, g.workspace_id, kit_id) if kit_id else None
     suffix = brand.image_prompt_suffix(kit) if kit is not None else ""
@@ -268,7 +316,7 @@ def _start(db: Session, parent: Job, g: Generation, line: str) -> Job:
         prompt = f"{prompt.rstrip('.')}. {suffix}"
     g.prompt = prompt
     # the picture's details show its own line, so any one of them can be remade or edited on its own
-    g.params = {**(g.params or {}), "instruction": instruction, "user_prompt": line}
+    g.params = {**(g.params or {}), "user_prompt": line, **({} if new else {"instruction": instruction})}
     child = Job(workspace_id=g.workspace_id, type="generate", generation_id=g.id, user_id=parent.user_id,
                 payload={"generation_id": g.id, "parent_job_id": parent.id}, message="Waiting for a worker")
     db.add(child)
@@ -325,7 +373,8 @@ def handle(ctx) -> dict:
     if not r.get("lines"):
         msg = f"Writing {n} different versions…"
         ctx.progress(0.02, msg)
-        lines, by = write_lines((job.payload or {}).get("instruction") or "", n, tick=lambda: ctx.progress(0.02, msg))
+        lines, by = write_lines((job.payload or {}).get("instruction") or "", n, tick=lambda: ctx.progress(0.02, msg),
+                                mode=(job.payload or {}).get("mode") or "edit")
         # kept on the job, so a retry or a restart doesn't write them again
         r.update(lines=lines, written_by=by)
         job.result = dict(r)

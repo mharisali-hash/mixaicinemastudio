@@ -3,7 +3,8 @@ import { PHOTO_EXTS, uploadErrorText, xhrUpload } from '@/lib/upload'
 
 export type BulkAction = 'cutout' | 'edit' | 'remove'
 export type BatchStatus = 'uploading' | 'running' | 'paused' | 'done' | 'cancelled'
-export type ItemStatus = 'uploaded' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+// review: the picture check set it aside for a person to keep or make again
+export type ItemStatus = 'uploaded' | 'queued' | 'running' | 'done' | 'review' | 'failed' | 'cancelled'
 
 export interface BulkOptions {
   instruction?: string
@@ -13,6 +14,8 @@ export interface BulkOptions {
   // remove: what should go in every picture
   words?: string
   keywords?: string
+  // edit and remove: one yes/no question the vision model asks of every finished picture; null switches it off
+  check?: { question: string; fail_on: 'yes' | 'no' } | null
 }
 
 export interface BulkBatch {
@@ -87,6 +90,7 @@ export const bulkApi = {
   pause: (id: string) => request<BulkBatch>('POST', `${base}/${id}/pause`, {}),
   cancel: (id: string) => request<BulkBatch>('POST', `${base}/${id}/cancel`, {}),
   retryFailed: (id: string) => request<BulkBatch>('POST', `${base}/${id}/retry-failed`, {}),
+  review: (id: string, itemId: string, verdict: 'keep' | 'remake') => request<BulkBatch>('POST', `${base}/${id}/items/${itemId}/${verdict}`, {}),
   items: (id: string, query: { status?: string; after?: number; limit?: number }) =>
     request<{ items: BulkItem[]; next: number | null }>('GET', `${base}/${id}/items`, undefined, query),
   exportStart: (id: string, body: { originals: boolean; captions: boolean }) => request<{ job_id: string }>('POST', `${base}/${id}/export`, body),

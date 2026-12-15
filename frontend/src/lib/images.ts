@@ -15,20 +15,22 @@ export const MAX_EDIT_SOURCES = 3
 export const MAX_COUNT = 4
 // Create can go higher: the fast models draw up to 8 in one go
 export const GENERATE_MAX_COUNT = 8
-// Edit's "separate pictures": a set made under one job, each picture its own version of the instruction
+// "Separate pictures" (Create and Edit): a set made under one job, each picture its own version of the words
 export const SET_MIN = 2
-export const SET_MAX = 25
-export const SET_PICKS = [9, 16, 25] as const
+export const SET_MAX = 100
+export const SET_PICKS = [9, 25, 50, 100] as const
 
 export const clampSet = (n: number) => Math.min(SET_MAX, Math.max(SET_MIN, Math.round(n) || SET_MIN))
 
 const SHEET = /\b(sheet|grid|collage|composite|mosaic|montage)\b/i
 // "25 distinct images", "16 different photos", "9 expressions"
-const MANY = /\b(\d{1,2})\s+(?:[a-z-]+\s+){0,3}?(images?|pictures?|photos?|portraits?|versions?|shots?|panels?|faces?|expressions?|variations?|looks?)\b/i
+const MANY = /\b(\d{1,3})\s+(?:[a-z-]+\s+){0,3}?(images?|pictures?|photos?|portraits?|versions?|shots?|panels?|faces?|expressions?|variations?|looks?)\b/i
 const GRID = /\b([2-5])\s*[x×]\s*([2-5])\b/i
 
 /** How many pictures an instruction asking for a sheet / grid / collage wants, when that's more than
  * Variations can make and no more than a set can; null otherwise. */
+export const asksForSheet = (text: string) => SHEET.test(text)
+
 export function sheetCount(text: string): number | null {
   if (!SHEET.test(text)) return null
   const many = text.match(MANY)

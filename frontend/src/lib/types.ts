@@ -1174,6 +1174,9 @@ export interface ImageGenerateRequest extends MagicFields {
   model?: string
   speed?: string
   brand_kit_id?: string
+  // a set: this many separate pictures, each its own version of the prompt, under one job (up to 100)
+  set_size?: number
+  with_sheet?: boolean
 }
 
 export interface ImageEditRequest extends MagicFields {
@@ -1183,7 +1186,7 @@ export interface ImageEditRequest extends MagicFields {
   instruction: string
   aspect?: ImageAspect
   count?: number
-  // separate pictures, 2-25, each its own version of the instruction; one job makes the set
+  // separate pictures, 2-100, each its own version of the instruction; one job makes the set
   set_size?: number
   // with a set: one more picture, the whole set laid out on a sheet
   with_sheet?: boolean

@@ -1,4 +1,4 @@
-"""Image Edit sets: one instruction made into up to 25 separate pictures under one parent job."""
+"""Picture sets: one instruction or prompt made into up to 100 separate pictures under one parent job."""
 import pytest
 from sqlalchemy import select
 
@@ -86,10 +86,10 @@ def test_a_set_is_one_folder_and_one_job(ben):  # noqa: F811
 
 def test_limits_and_options(client):
     src = _source(client)
-    for n in (1, 26):
+    for n in (1, 101):
         r = client.post("/api/images/edit", json={"source_ids": [src], "instruction": ASK, "set_size": n})
         assert r.status_code == 422
-    assert client.get("/api/images/options").json()["edit_set"] == {"min": 2, "max": 25}
+    assert client.get("/api/images/options").json()["edit_set"] == {"min": 2, "max": 100}
 
 
 def test_the_writer_plans_each_picture_and_two_run_at_a_time(client, fast_driver, writer):
@@ -171,7 +171,7 @@ def test_mcp_edit_image_makes_a_set(client, anon, writer):
     m = Mcp(anon, _mint(client, ["read", "generate"])["token"])
     out = m.call_json("edit_image", source_ids=[_source(client)], instruction="nine expressions", set_size=9)
     assert len(out["items"]) == 9 and len(out["jobs"]) == 1 and "get_media" in out["next"]
-    assert m.call("edit_image", source_ids=["x"], instruction="y", set_size=30)["isError"]
+    assert m.call("edit_image", source_ids=["x"], instruction="y", set_size=101)["isError"]
 
 
 def test_fallback_lines_never_repeat():
@@ -195,3 +195,49 @@ def test_a_sheet_request_also_gets_one_picture_of_them_all(client, fast_driver, 
         # 5 pictures: 3 across, 2 rows, the same shape as the pictures
         assert item.folder_id == parent.payload["folder_id"] and item.width == edit_set.SHEET_W
     assert client.get(f"/api/media/{sheet.target_id}").status_code == 200
+
+
+def test_a_big_set_is_written_in_parts_that_dont_repeat(monkeypatch):
+    calls = []
+
+    def fake(role, messages, **kw):
+        calls.append(messages[0]["content"])
+        k = len(calls)
+        return _Res(edit_set._Versions(versions=[f"Version {k}-{i}" for i in range(25)]))
+    monkeypatch.setattr(llm, "chat_sync", fake)
+    lines, by = edit_set.write_lines(ASK, 60)
+    assert by == "writer" and len(lines) == 60 and len(set(lines)) == 60
+    assert len(calls) == 3 and "already written" in calls[1] and "Version 1-0" not in calls[0]
+
+
+def test_create_image_makes_a_set_of_new_pictures(client, fast_driver, writer):
+    asked = writer([f"A red fox in the snow, pose {i}" for i in range(4)])
+    r = client.post("/api/images/generate", json={"prompt": "a red fox, 4 different poses", "set_size": 4,
+                                                  "style": "cinematic", "seed": 7})
+    assert r.status_code == 202, r.text
+    out = r.json()
+    assert len(out["items"]) == 4 and [j["type"] for j in out["jobs"]] == ["edit_set"]
+    _drain(fast_driver)
+    parent, gens, _ = _set_rows(out["jobs"][0]["id"])
+    assert parent.status == "done" and parent.result["done"] == 4
+    assert "picture prompts" in asked[0][0]["content"]
+    for i, g in enumerate(gens):
+        # a whole new picture: the style is on every line, and no "same person" edit wording
+        assert g.params["user_prompt"].startswith(f"A red fox in the snow, pose {i}")
+        assert edit_set.SAME not in g.prompt and "instruction" not in g.params
+        assert g.prompt != g.params["user_prompt"]  # the style's words were added
+        assert not g.params.get("edit_of") and g.status == "ready"
+    r = client.post("/api/images/generate", json={"prompt": "x", "set_size": 101})
+    assert r.status_code == 422
+
+
+def test_mcp_generate_makes_a_set(client, anon, writer):
+    writer(fail=True)
+    m = Mcp(anon, _mint(client, ["read", "generate"])["token"])
+    out = m.call_json("generate_image", prompt="a lighthouse at dusk", set_size=12)
+    assert len(out["items"]) == 12 and len(out["jobs"]) == 1
+
+
+def test_new_picture_fallback_keeps_the_prompt_and_never_repeats():
+    lines = edit_set.fallback_scenes("A lighthouse at dusk.", 100)
+    assert len(set(lines)) == 100 and all(x.startswith("A lighthouse at dusk. Shot as") for x in lines)

@@ -143,7 +143,7 @@ class Settings(BaseSettings):
     bulk_use_video_gpu: bool = True
     # Image Edit sets: separate pictures from one instruction, each its own variation. The schema caps it at
     # 25; lowering this lowers it further. Two in flight for the same reason as bulk_in_flight
-    edit_set_max: int = 25
+    edit_set_max: int = 100
     edit_set_in_flight: int = 2
     # contract v42: warnings in 90 days before the people screen suggests a hold (it never holds by itself)
     moderation_warn_limit: int = 3
