@@ -7,11 +7,13 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-minimax-h3.py download --dry-run    # what it would fetch, and the sizes
     python3 scripts/check-minimax-h3.py download              # start/end (FL2VA) set, ~45-52 GB, resumes, sha256-checked
     python3 scripts/check-minimax-h3.py download --ref        # also the reference (Ref2VA) set, ~+21 GB
-    python3 scripts/check-minimax-h3.py time h3_t2v_api.json  # queue an exported workflow, time it, peak VRAM
+    python3 scripts/check-minimax-h3.py time t2v              # 5 s text-to-video, 4-step turbo, 0.4 MP (~480p)
+    python3 scripts/check-minimax-h3.py time t2v --mp 1.0     # the same at ~768p
+    python3 scripts/check-minimax-h3.py time t2v --steps 20   # full quality, no turbo LoRA
+    python3 scripts/check-minimax-h3.py time i2v --first a.png --last b.png   # start + end picture
 
-For `time`: open ComfyUI through the SSH tunnel, load Templates > Video > "MiniMax H3: Text to Video", point its
-loaders at the files `download` printed, set 5 s at 768p, then Workflow > Export (API) and copy the JSON here.
-Do the same with "MiniMax H3: Image to Video" (or first/last frame) for the second timing. Paste all output back.
+`time` builds the official ComfyUI benchmark workflow (scripts/h3_trial_graph.json, from Comfy-Org/workflow_templates)
+with the files that are installed, queues it, and reports wall time, peak VRAM and the output file. Paste it back.
 
 Files come from Comfy-Org/MiniMax-H3 (MiniMax H3 Community License: commercial use under US$20M revenue,
 not licensed in the US, EU, UK or South Korea). Sizes and sha256 are read from the Hugging Face API at run time.
@@ -214,14 +216,89 @@ def vram_used() -> list[int]:
     return [int(x) for x in out if x.isdigit()]
 
 
+TRIAL_PROMPT = ("Realistic live-action cinematic shot. A woman in a red raincoat walks along a wet city street at dusk, "
+                "turns her head towards the camera and smiles, neon reflections on the pavement, light rain. "
+                "Slow dolly forward. Audio: rain, distant traffic, footsteps. No text, subtitles or watermarks.")
+
+
+def opt(args: list[str], name: str, default=None):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+
+
+def installed(url: str, node: str, field: str) -> list[str]:
+    spec = get_json(f"{url}/object_info/{node}")[node]["input"]
+    allv = {**spec.get("required", {}), **spec.get("optional", {})}[field][0]
+    return allv if isinstance(allv, list) else []
+
+
+def choose(names: list[str], *parts: str) -> str:
+    for part in parts:
+        hits = [n for n in names if part in n]
+        if hits:
+            return hits[0]
+    sys.exit(f"none of {parts} is installed; run `download` first")
+
+
+def upload(url: str, path: str) -> str:
+    data = Path(path).read_bytes()
+    edge = "mixaih3trial"
+    body = (f"--{edge}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{Path(path).name}\"\r\n"
+            f"Content-Type: application/octet-stream\r\n\r\n").encode() + data + \
+           f"\r\n--{edge}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{edge}--\r\n".encode()
+    req = urllib.request.Request(f"{url}/upload/image", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={edge}"})
+    return json.load(urllib.request.urlopen(req, timeout=120))["name"]
+
+
+def trial_graph(url: str, args: list[str]) -> dict:
+    """The official ComfyUI benchmark graph, pointed at the files that are here, with the trial's settings."""
+    g = json.loads((Path(__file__).with_name("h3_trial_graph.json")).read_text())
+    steps = int(opt(args, "--steps", "4"))
+    g["140:127"]["inputs"]["unet_name"] = choose(installed(url, "UNETLoader", "unet_name"),
+                                                 "fl2va_pruned_int8", "fl2va_pruned_fp8", "fl2va")
+    g["140:128"]["inputs"]["clip_name"] = choose(installed(url, "CLIPLoader", "clip_name"), "qwen3vl_32b_minimax_h3")
+    g["140:119"]["inputs"]["vae_name"] = choose(installed(url, "VAELoader", "vae_name"),
+                                                "minimax_h3_video_vae_int8", "minimax_h3_video_vae")
+    if steps < 20:
+        loras = installed(url, "LoraLoaderModelOnly", "lora_name")
+        g["140:134"]["inputs"]["lora_name"] = choose(loras, "fl2v_turbo_4step" if steps <= 4 else "fl2v_turbo_8step",
+                                                     "fl2v_turbo")
+    else:
+        # ComfyUI checks every node feeding an output, even the switch's unused side: no LoRA file, no LoRA node
+        del g["140:134"]
+        g["140:135"]["inputs"]["on_true"] = ["140:127", 0]
+    g["140:139"]["inputs"]["value"] = steps < 20
+    g["140:138"]["inputs"]["value"] = steps
+    g["140:137"]["inputs"]["value"] = steps
+    g["115"]["inputs"]["megapixels"] = float(opt(args, "--mp", "0.4"))
+    g["140:133"]["inputs"]["value"] = float(opt(args, "--seconds", "5"))
+    g["140:129"]["inputs"]["noise_seed"] = int.from_bytes(os.urandom(6), "big")
+    g["140:131"]["inputs"]["prompt"] = opt(args, "--prompt", TRIAL_PROMPT)
+    g["92"]["inputs"]["filename_prefix"] = "mixai-trial/MiniMax_H3"
+    for key, slot in (("--first", "first_frame"), ("--last", "last_frame")):
+        if opt(args, key):
+            node = f"9{len(g)}"
+            g[node] = {"class_type": "LoadImage", "inputs": {"image": upload(url, opt(args, key))}}
+            g["140:131"]["inputs"][slot] = [node, 0]
+    return g
+
+
 def time_run(args: list[str]) -> int:
     if not args:
-        sys.exit("usage: time <workflow_api.json> [comfy_url]")
-    if not Path(args[0]).is_file():
-        sys.exit(f"{args[0]} isn't here yet. In ComfyUI: load the H3 template, then Workflow > Export (API), and save "
-                 f"the file in {Path.cwd()}")
-    graph = json.loads(Path(args[0]).read_text())
-    url = (args[1] if len(args) > 1 else comfy_urls()[0]).rstrip("/")
+        sys.exit("usage: time t2v|i2v [--first img] [--last img] [--steps 4|8|20] [--mp 0.4] [--seconds 5] "
+                 "[--url http://127.0.0.1:8188]  or  time <workflow_api.json>")
+    url = opt(args, "--url", comfy_urls()[0]).rstrip("/")
+    if args[0] in ("t2v", "i2v"):
+        if args[0] == "i2v" and not opt(args, "--first"):
+            sys.exit("i2v needs --first picture.png (and --last for a start + end clip)")
+        graph = trial_graph(url, args)
+        print(f"Trial: {args[0]}, {graph['140:138']['inputs']['value']} steps, "
+              f"{graph['115']['inputs']['megapixels']} MP, {graph['140:133']['inputs']['value']} s; "
+              f"{graph['140:127']['inputs']['unet_name']}")
+    elif Path(args[0]).is_file():
+        graph = json.loads(Path(args[0]).read_text())
+    else:
+        sys.exit(f"{args[0]}: no such file (or use `time t2v`)")
     peak = vram_used()
     stop = threading.Event()
 
