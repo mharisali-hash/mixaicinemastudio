@@ -229,8 +229,11 @@ def opt(args: list[str], name: str, default=None):
 
 def installed(url: str, node: str, field: str) -> list[str]:
     spec = get_json(f"{url}/object_info/{node}")[node]["input"]
-    allv = {**spec.get("required", {}), **spec.get("optional", {})}[field][0]
-    return allv if isinstance(allv, list) else []
+    entry = {**spec.get("required", {}), **spec.get("optional", {})}[field]
+    if isinstance(entry[0], list):
+        return entry[0]
+    # newer ComfyUI: ["COMBO", {"options": [...]}]
+    return list((entry[1] if len(entry) > 1 and isinstance(entry[1], dict) else {}).get("options") or [])
 
 
 def choose(names: list[str], *parts: str) -> str:
@@ -321,8 +324,11 @@ def lipsync_graph(url: str, args: list[str]) -> dict:
     secs = float(opt(args, "--seconds", 0) or min(audio_seconds(wav), 15.0))
     args = [a for a in args if a not in ("--first", pic)] + ["--seconds", str(secs), "--mp", opt(args, "--mp", "1.0")]
     g = trial_graph(url, args)
-    g["115"]["inputs"]["aspect_ratio"] = choose(installed(url, "ResolutionSelector", "aspect_ratio"),
-                                                opt(args, "--aspect") or picture_aspect(pic), "16:9")
+    # the same 768p sizes the app uses (models_catalog.H3_SIZES), set straight on the node
+    w, h = {"16:9": (1344, 768), "9:16": (768, 1344), "1:1": (1024, 1024), "4:3": (1152, 864),
+            "3:4": (864, 1152)}[opt(args, "--aspect") or picture_aspect(pic)]
+    g["140:131"]["inputs"].update(width=w, height=h)
+    g.pop("115")
     g["990"] = {"class_type": "LoadImage", "inputs": {"image": upload(url, pic)}}
     g["991"] = {"class_type": "LoadAudio", "inputs": {"audio": upload(url, wav)}}
     i2v = g["140:131"]["inputs"]
@@ -366,7 +372,8 @@ def time_run(args: list[str]) -> int:
     if args[0] == "lipsync":
         graph = lipsync_graph(url, args)
         print(f"Trial: lipsync ({'reference model' if '--ref' in args else 'audio guide'}), "
-              f"{graph['140:133']['inputs']['value']:.1f} s at {graph['115']['inputs']['megapixels']} MP; "
+              f"{graph['140:133']['inputs']['value']:.1f} s at {graph['140:131']['inputs']['width']}x"
+              f"{graph['140:131']['inputs']['height']}; "
               f"{graph['140:127']['inputs']['unet_name']}")
     elif args[0] in ("t2v", "i2v"):
         if args[0] == "i2v" and not opt(args, "--first"):
