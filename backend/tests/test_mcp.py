@@ -321,4 +321,5 @@ def test_generate_video_can_pick_minimax_h3(client, anon):
     m = Mcp(anon, _mint(client, ["read", "generate"])["token"])
     out = m.call_json("generate_video", prompt="waves at dusk", model="minimax_h3", duration_s=5)
     assert out["model"] == "minimax_h3" and len(out["jobs"]) == 1
-    assert m.call("generate_video", prompt="x", model="minimax_h3", duration_s=20)["isError"]
+    # past 15 s it is made in pieces and joined
+    assert not m.call("generate_video", prompt="x", model="minimax_h3", duration_s=20)["isError"]

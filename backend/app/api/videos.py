@@ -83,10 +83,8 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
             raise HTTPException(422, f"{m.label} can't follow a sound file; pick MiniMax H3")
         # the clip runs as long as the sound, up to what H3 makes in one go
         heard = lib._dims_of(sound)[2] or (sound.params or {}).get("duration_s") or body.duration_s
-        body = body.model_copy(update={"duration_s": round(min(float(heard), mc.H3_MAX_S), 3)})
-    elif m.id == "minimax_h3" and body.model in (None, "", mc.AUTO) and body.duration_s > mc.H3_MAX_S:
-        # H3 is only the default up to 15 s; a longer clip is an LTX long take, as before
-        m, chosen = rights.choose(db, "ltx23_distilled", "video", prompt)
+        # longer than 15 s it is made in pieces, each lip-synced to its part of the sound
+        body = body.model_copy(update={"duration_s": round(min(float(heard), get_settings().longtake_max_s), 3)})
     mc.check_video(m, has_image=bool(body.image_id or body.end_image_id), duration_s=body.duration_s,
                    smooth_motion=body.smooth_motion)
     if body.end_image_id:
@@ -97,7 +95,8 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     top = get_settings().longtake_max_s
     if body.duration_s > top:
         raise HTTPException(422, f"duration_s must be at most {top:g} seconds")
-    long_take = m.id == "ltx23_distilled" and longtake.is_long(body.duration_s)
+    engine = {"ltx23_distilled": "ltx", "minimax_h3": "h3"}.get(m.id)
+    long_take = engine is not None and longtake.is_long(body.duration_s, engine)
     if long_take and body.smooth_motion:
         raise HTTPException(422, f"Smooth motion works on clips up to {mc.SINGLE_PASS_S:.1f} s; "
                                  "turn it off or make the clip shorter")
@@ -109,7 +108,8 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     fps = mc.WAN_FPS if m.id == "wan22_t2v" else longtake.FPS
     frames = mc.video_frames(m, body.duration_s, fps)
     # Wan is capped at its trained 81 frames and H3 rounds up to 17n+5, so report what they will really make
-    duration = round((frames - 1) / fps, 3) if m.id in ("wan22_t2v", "minimax_h3") else body.duration_s
+    duration = round((frames - 1) / fps, 3) if m.id in ("wan22_t2v", "minimax_h3") and not long_take \
+        else body.duration_s
     params = {"model": m.id, "aspect_ratio": aspect, "duration_s": duration, "fps": fps,
               "num_frames": frames, "width": w, "height": h,
               "smooth_motion": body.smooth_motion, "user_prompt": mn.plain(body.prompt).strip(),
@@ -131,7 +131,7 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     if body.negative:
         params["negative"] = body.negative.strip()
     if long_take:
-        longtake.init_params(params)
+        longtake.init_params(params, engine)
     if mentioned.mentions:
         params["mentions"] = mentioned.mentions
     if body.camera is not None and not body.camera.is_empty():

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import models_catalog as mc
 from app import storyboard as sb
 from app.config import get_settings
 from app.llm import LLMError, chat_sync, film
@@ -31,6 +32,8 @@ log = logging.getLogger("mixai.longtake")
 
 FPS = 24.0
 SINGLE_MAX_FRAMES = sb.MAX_TAKE_FRAMES  # 257: one LTX pass
+H3_CHUNK_FRAMES = 361  # 15 s: the most MiniMax H3 makes in one go
+H3_GPU_S_PER_OUTPUT_S = 100.0  # 5 s at 1 MP took 518 s on the server (17 Dec)
 MAX_FADE_S = 2.0
 # contract figure: ~6 GPU-s per output second, plus a model (re)load when something else ran in between
 GPU_S_PER_OUTPUT_S = 6.0
@@ -50,8 +53,18 @@ def chunk_max_s() -> float:
     return (SINGLE_MAX_FRAMES - 1) / FPS
 
 
-def is_long(duration_s: float) -> bool:
-    return frames_for(float(duration_s), FPS) > SINGLE_MAX_FRAMES
+def engine_of(engine: str | None = None) -> str:
+    """Which model the pieces run on: "h3" (pieces of up to 15 s, each starting from the last frame of the one
+    before) or "ltx" (pieces of up to 257 frames continued on LTX's extend graph). VIDEO_ENGINE picks it."""
+    return engine or mc.video_engine()
+
+
+def single_max(engine: str | None = None) -> int:
+    return H3_CHUNK_FRAMES if engine_of(engine) == "h3" else SINGLE_MAX_FRAMES
+
+
+def is_long(duration_s: float, engine: str | None = None) -> bool:
+    return frames_for(float(duration_s), FPS) > single_max(engine)
 
 
 def method() -> str:
@@ -67,15 +80,16 @@ def context_frames(how: str | None = None) -> int:
 
 
 def plan_chunks(duration_s: float, *, fps: float = FPS, chunk_s: float | None = None,
-                overlap: int | None = None) -> list[dict]:
+                overlap: int | None = None, max_frames: int | None = None) -> list[dict]:
     """Split a take into chunks. Every chunk is 8n+1 frames; chunk k>0 repeats the last
     `overlap` frames of chunk k-1 as its first frames. The new frames are spread evenly so
     no chunk ends up a stub, and the joined length is exactly frames_for(duration)."""
     s = get_settings()
+    max_frames = max_frames or SINGLE_MAX_FRAMES
     total = frames_for(float(duration_s), fps)
     overlap = context_frames() if overlap is None else overlap
-    cmax = min(snap_8n1((chunk_s or s.chunk_s) * fps + 1), SINGLE_MAX_FRAMES)
-    if total <= SINGLE_MAX_FRAMES:
+    cmax = min(snap_8n1((chunk_s or s.chunk_s) * fps + 1), max_frames)
+    if total <= max_frames:
         n = 1
     else:
         n = math.ceil((total - overlap) / (cmax - overlap))
@@ -104,7 +118,7 @@ def fade_seconds(overlap_frames: int, shortest_s: float, fps: float = FPS) -> fl
 
 
 # TODO: measure from warm chunks only; chunk 0 often pays the model load that estimate() adds separately
-def measured_rate(db: Session, workspace_id: str | None = None) -> float | None:
+def measured_rate(db: Session, workspace_id: str | None = None, engine: str = "ltx") -> float | None:
     """GPU seconds per output second from recent finished long takes, if there are any."""
     q = (select(Generation.params)
          .where(Generation.kind == "take", Generation.status.in_(("ready", "approved")))
@@ -112,16 +126,23 @@ def measured_rate(db: Session, workspace_id: str | None = None) -> float | None:
     if workspace_id:
         q = q.where(Generation.workspace_id == workspace_id)
     rates = [p["longtake_stats"]["gpu_per_output_s"] for p in db.scalars(q).all()
-             if isinstance(p, dict) and (p.get("longtake_stats") or {}).get("gpu_per_output_s")]
+             if isinstance(p, dict) and (p.get("longtake_stats") or {}).get("gpu_per_output_s")
+             and (p.get("engine") or "ltx") == engine]
     rates = rates[:10]
     return sum(rates) / len(rates) if rates else None
 
 
-def estimate(duration_s: float, rate: float | None = None) -> dict:
-    chunks = plan_chunks(duration_s)
+def h3_chunks(duration_s: float) -> list[dict]:
+    return plan_chunks(duration_s, chunk_s=H3_CHUNK_FRAMES / FPS, overlap=1, max_frames=H3_CHUNK_FRAMES)
+
+
+def estimate(duration_s: float, rate: float | None = None, engine: str | None = None) -> dict:
+    h3 = engine_of(engine) == "h3"
+    chunks = h3_chunks(duration_s) if h3 else plan_chunks(duration_s)
     frames_total = frames_for(float(duration_s), FPS)
     generated = sum(c["frames"] for c in chunks)
-    gpu = generated / FPS * (rate or GPU_S_PER_OUTPUT_S) + MODEL_LOAD_S
+    rate = rate or (H3_GPU_S_PER_OUTPUT_S if h3 else GPU_S_PER_OUTPUT_S)
+    gpu = generated / FPS * rate + MODEL_LOAD_S
     # wall adds uploads/downloads per chunk and the join (re-encode runs at several x realtime)
     wall = gpu + 4.0 * len(chunks) + frames_total / FPS * 0.3
     return {
@@ -129,18 +150,25 @@ def estimate(duration_s: float, rate: float | None = None) -> dict:
         "frames_total": frames_total,
         "duration_s": round((frames_total - 1) / FPS, 3),
         "long_take": len(chunks) > 1,
-        "method": method() if len(chunks) > 1 else "single",
+        "method": ("i2v" if h3 else method()) if len(chunks) > 1 else "single",
         "est_gpu_s": round(gpu),
         "est_wall_s": round(wall),
-        "rate_gpu_s_per_output_s": round(rate or GPU_S_PER_OUTPUT_S, 2),
+        "rate_gpu_s_per_output_s": round(rate, 2),
     }
 
 
-def init_params(params: dict) -> dict:
+def init_params(params: dict, engine: str | None = None) -> dict:
     """Turn ordinary take params into a long-take plan (called from prepare_shot_generation)."""
     duration = float(params["duration_s"])
+    if engine_of(engine) == "h3":
+        # H3 has no extend graph: each piece starts on the last frame of the one before, and the voice
+        # (if any) is cut to each piece's window, so lip sync carries across the joins
+        params.update(longtake=True, engine="h3", num_frames=frames_for(duration, FPS), continuity="i2v",
+                      context_frames=1, chunks=h3_chunks(duration), assembly={"status": "pending"})
+        return params
     how = method()
     chunks = plan_chunks(duration, overlap=context_frames(how))
+    params.pop("engine", None)
     params.update(
         longtake=True,
         num_frames=frames_for(duration, FPS),
@@ -581,6 +609,8 @@ def run_take(ctx, gen: Generation, driver) -> dict:
             "project_id": gen.project_id, "target_type": gen.target_type, "target_id": gen.target_id,
             "loras": params.get("loras"), "negative": params.get("negative"),
         }
+        if params.get("engine") == "h3":
+            cparams["engine"] = "h3"
         if k == n - 1 and params.get("last_frame_id"):
             cparams["last_frame_id"] = params["last_frame_id"]
         if k == 0:

@@ -13,6 +13,8 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-minimax-h3.py time i2v --first a.png --last b.png   # start + end picture
     python3 scripts/check-minimax-h3.py time lipsync --first face.png --audio voice.wav        # audio pinned at 0 s
     python3 scripts/check-minimax-h3.py time lipsync --first face.png --audio voice.wav --ref  # reference model
+    python3 scripts/check-minimax-h3.py download --lite       # h3lite's W4A8 model (Kijai, Hugging Face), ~12.5 GB
+    python3 scripts/check-minimax-h3.py compare [--first a.png]  # same 768p clip: now / sparse attention / W4A8
 
 `time` builds the official ComfyUI benchmark workflow (scripts/h3_trial_graph.json, from Comfy-Org/workflow_templates)
 with the files that are installed, queues it, and reports wall time, peak VRAM and the output file. Paste it back.
@@ -386,6 +388,15 @@ def time_run(args: list[str]) -> int:
         graph = json.loads(Path(args[0]).read_text())
     else:
         sys.exit(f"{args[0]}: no such file (or use `time t2v`)")
+    res = run(url, graph)
+    for path in res["outputs"]:
+        if args[0] == "lipsync" and path.endswith(".mp4"):
+            with_own_audio(comfy_root() / "output" / path.lstrip("/"), opt(args, "--audio"))
+    return 0 if res["ok"] else 1
+
+
+def run(url: str, graph: dict) -> dict:
+    """Queue one graph, wait for it, print wall time, peak VRAM and the files it wrote."""
     peak = vram_used()
     stop = threading.Event()
 
@@ -400,10 +411,12 @@ def time_run(args: list[str]) -> int:
     try:
         pid = json.load(urllib.request.urlopen(req, timeout=60))["prompt_id"]
     except urllib.error.HTTPError as e:
+        stop.set()
         print(f"ComfyUI refused the workflow: {e.read().decode(errors='replace')[:2000]}")
-        return 1
+        return {"ok": False, "took": 0.0, "peak": peak, "outputs": []}
     t0 = time.monotonic()
     print(f"Queued on {url} as {pid}")
+    hist = None
     while True:
         time.sleep(3)
         hist = get_json(f"{url}/history/{pid}").get(pid)
@@ -420,20 +433,107 @@ def time_run(args: list[str]) -> int:
         if m and m[0] == "execution_error":
             print(f"Error: {json.dumps(m[1])[:1500]}")
     print(f"Peak VRAM per GPU (MiB): {peak}")
-    for node, out in ((hist or {}).get("outputs") or {}).items():
+    outputs = []
+    for out in ((hist or {}).get("outputs") or {}).values():
         for kind, items in out.items():
             for it in items if isinstance(items, list) else []:
                 if isinstance(it, dict) and it.get("filename"):
-                    print(f"Output ({kind}): {it.get('subfolder', '')}/{it['filename']}")
-                    if args[0] == "lipsync" and it["filename"].endswith(".mp4"):
-                        with_own_audio(comfy_root() / "output" / it.get("subfolder", "") / it["filename"],
-                                       opt(args, "--audio"))
-    return 0 if status.get("status_str") == "success" else 1
+                    outputs.append(f"{it.get('subfolder', '')}/{it['filename']}")
+                    print(f"Output ({kind}): {outputs[-1]}")
+    return {"ok": status.get("status_str") == "success", "took": took, "peak": peak, "outputs": outputs}
+
+
+# ---------------------------------------------------------------- h3lite pieces, side by side (owner, 17 Dec)
+# h3lite (github.com/Rimagination/h3lite, MIT) runs the same open H3 model faster. Only its parts from trusted
+# places are tried here: Kijai's W4A8 build of the model (Hugging Face) and ComfyUI's own BlockSparseAttention.
+# Its Sol VAE and "Pika lite" LoRA ship only in a Quark-drive package with no licence named, so they stay out.
+
+LITE_REPO = "Kijai/MiniMax-H3-experimental"
+LITE_FILE = "minimax_h3_fl2va_pruned_w4a8_mixed.safetensors"
+
+
+def download_lite(args: list[str]) -> int:
+    root = comfy_root()
+    if os.geteuid() == 0 and not os.environ.get("ALLOW_ROOT"):
+        sys.exit(f"run this as the user that owns {root} (e.g. gpu), not root")
+    tree = get_json(f"https://huggingface.co/api/models/{LITE_REPO}/tree/main?recursive=true")
+    hits = [f for f in tree if f.get("type") == "file" and Path(f["path"]).name == LITE_FILE]
+    if not hits:
+        sys.exit(f"{LITE_FILE} is not in {LITE_REPO} any more; check the repo")
+    f = hits[0]
+    size = (f.get("lfs") or {}).get("size") or f.get("size") or 0
+    dest = root / "models" / "diffusion_models" / LITE_FILE
+    if dest.exists() and dest.stat().st_size == size:
+        print(f"have  {dest}")
+        return 0
+    print(f"get   {size / GB:.1f} GB  {LITE_REPO}/{f['path']} -> {dest}")
+    if "--dry-run" in args:
+        return 0
+    if size + FREE_MARGIN > shutil.disk_usage(dest.parent).free:
+        sys.exit("not enough disk space (keeps 10 GB spare)")
+    part = dest.with_name(dest.name + ".part")
+    subprocess.run(["curl", "-fL", "--retry", "5", "-C", "-", "-o", str(part),
+                    f"https://huggingface.co/{LITE_REPO}/resolve/main/{f['path']}"], check=True)
+    oid = (f.get("lfs") or {}).get("oid")
+    if part.stat().st_size != size or (oid and sha256(part) != oid):
+        part.unlink()
+        sys.exit("size or sha256 mismatch; deleted, run again")
+    part.replace(dest)
+    print("ok (sha256 checked). Restart ComfyUI (sudo systemctl restart comfyui comfyui-gpu1) so it sees the file.")
+    return 0
+
+
+def with_sparse_attention(g: dict) -> dict:
+    """h3lite's 1344x768 settings for ComfyUI's BlockSparseAttention, between the model and the sampler."""
+    g["300"] = {"class_type": "BlockSparseAttention", "inputs": {
+        "selection": "sol-attn", "selection.tau": 1.0, "start_percent": 0.0, "end_percent": 1.0,
+        "dense_blocks": "", "min_tokens": 4096, "extra_tokens": 256, "sink_conditioning": "exact_kv_and_rows",
+        "verbose": False, "model": ["140:135", 0]}}
+    g["140:126"]["inputs"]["model"] = ["300", 0]
+    g["140:124"]["inputs"]["model"] = ["300", 0]
+    return g
+
+
+def compare(args: list[str]) -> int:
+    """The same clip (same seed and prompt, 768p, 4 steps) as we make it now, with sparse attention, and with
+    sparse attention on the W4A8 model. Watch the three files side by side; the times are printed at the end."""
+    url = opt(args, "--url", comfy_urls()[0]).rstrip("/")
+    mode = "i2v" if opt(args, "--first") else "t2v"
+    base = trial_graph(url, [mode, "--mp", "1.0", "--steps", "4", *args])
+    seed = base["140:129"]["inputs"]["noise_seed"]
+    nodes = get_json(f"{url}/object_info")
+    unets = installed(url, "UNETLoader", "unet_name")
+    variants = [("now", base)]
+    if "BlockSparseAttention" in nodes:
+        variants.append(("sparse", with_sparse_attention(json.loads(json.dumps(base)))))
+        if LITE_FILE in unets:
+            g = with_sparse_attention(json.loads(json.dumps(base)))
+            g["140:127"]["inputs"]["unet_name"] = LITE_FILE
+            variants.append(("w4a8+sparse", g))
+        else:
+            print(f"skipping w4a8: {LITE_FILE} not installed (run `download --lite`, then restart ComfyUI)")
+    else:
+        print("skipping sparse and w4a8: this ComfyUI has no BlockSparseAttention node (update ComfyUI)")
+    rows = []
+    for name, g in variants:
+        g["140:129"]["inputs"]["noise_seed"] = seed
+        g["92"]["inputs"]["filename_prefix"] = f"mixai-trial/H3_compare_{name.replace('+', '_')}"
+        print(f"\n=== {name}: {g['140:127']['inputs']['unet_name']} ===")
+        res = run(url, g)
+        rows.append((name, res))
+    print(f"\nSame {mode} clip, seed {seed}, 768p, 4 steps:")
+    for name, res in rows:
+        files = ", ".join(o for o in res["outputs"] if o.endswith(".mp4")) or "-"
+        print(f"  {name:12} {'ok' if res['ok'] else 'FAILED':6} {res['took']:6.0f} s  peak {res['peak']} MiB  {files}")
+    print(f"Files are in {comfy_root() / 'output' / 'mixai-trial'}")
+    return 0 if all(r["ok"] for _, r in rows) else 1
 
 
 def main() -> int:
     cmd, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("check", [])
-    return {"check": lambda: check(), "download": lambda: download(rest), "time": lambda: time_run(rest)}.get(
+    return {"check": lambda: check(),
+            "download": lambda: download_lite(rest) if "--lite" in rest else download(rest),
+            "time": lambda: time_run(rest), "compare": lambda: compare(rest)}.get(
         cmd, lambda: sys.exit(__doc__))()
 
 

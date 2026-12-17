@@ -106,7 +106,8 @@ def sample(params: dict | None, job_gpu: float | None) -> tuple[str, float, floa
         return (f"upscale:{up['template']}", mp, float(gpu)) if gpu else None
 
     if p.get("longtake"):
-        tpl, gpu = "ltx23_extend", (p.get("longtake_stats") or {}).get("gpu_seconds") or job_gpu
+        tpl = "minimax_h3" if p.get("engine") == "h3" else "ltx23_extend"
+        gpu = (p.get("longtake_stats") or {}).get("gpu_seconds") or job_gpu
     else:
         comfy = p.get("comfy") or {}
         tpl, gpu = comfy.get("template"), comfy.get("gpu_seconds") or job_gpu

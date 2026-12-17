@@ -121,10 +121,12 @@ def clip_seconds(ps: PoetryShort, k: int) -> float:
 def clip_request(db, ps: PoetryShort, sc: dict, k: int, keyframe: Generation) -> tuple[str, dict]:
     st = svc.settings_of(ps)
     seconds = clip_seconds(ps, k)
-    long = longtake.is_long(seconds)
-    if mc.h3_fits(seconds):
-        # VIDEO_ENGINE=h3: H3 renders a few frames over and the graph cuts back to the montage's exact count
-        m, long = mc.get("minimax_h3", "video"), False
+    h3 = mc.video_engine() == "h3"
+    long = longtake.is_long(seconds, "h3" if h3 else "ltx")
+    if h3:
+        # VIDEO_ENGINE=h3: H3 renders a few frames over and the graph cuts back to the montage's exact count;
+        # a scene over 15 s is made in pieces and joined
+        m = mc.get("minimax_h3", "video")
         w, h = mc.H3_SIZES[st["aspect"]]
         frames = mc.frames_for(seconds, longtake.FPS)
     else:
@@ -140,7 +142,7 @@ def clip_request(db, ps: PoetryShort, sc: dict, k: int, keyframe: Generation) ->
     if m.id == "ltx23_hq":
         params["quality"] = "hq"
     if long:
-        longtake.init_params(params)
+        longtake.init_params(params, "h3" if h3 else "ltx")
     # the song is the soundtrack; nobody on screen sings, so nothing for the model to voice
     prompt = f"{sc['motion_prompt']} {sc['image_prompt']} Quiet ambience only, no speech, no singing."
     return " ".join(prompt.split()), params

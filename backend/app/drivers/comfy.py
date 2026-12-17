@@ -384,6 +384,9 @@ def _plan(kind: str, prompt: str, params: dict, seed: int, lookup) -> Plan:
             sources["smooth_motion"] = True
         return Plan("ltx23_i2v", inputs, images, loras, "video", sources)
 
+    if kind == "take_chunk" and params.get("engine") == "h3":
+        return h3_chunk_plan(prompt, params, seed, lookup)
+
     if kind == "take_chunk" and params.get("speech_audio"):
         # a piece of a continuous camera track: the first starts from the angle keyframe, the rest continue
         if params.get("context_video"):
@@ -444,6 +447,25 @@ def h3_plan(prompt: str, seed: int, aspect: str, frames: int, images: dict, sour
     if "speech_audio" in images:
         inputs.update(audio_start_s=round(float(audio_start_s), 4), audio_s=round(frames / 24.0, 4))
     return Plan("minimax_h3", inputs, images, [], "video", {**sources, "model": "minimax_h3", "engine": "h3"})
+
+
+def h3_chunk_plan(prompt: str, params: dict, seed: int, lookup) -> Plan:
+    """One piece of an H3 long take: the first starts on the start picture (or from words alone), the rest on
+    the last frame of the piece before; the end picture, if any, closes the last one."""
+    aspect = params.get("aspect_ratio") or lookup.project_aspect(params.get("project_id")) or "16:9"
+    images: dict[str, Path | list[Path]] = {}
+    if params.get("first_image_path"):
+        images["first_image"] = Path(params["first_image_path"])
+    elif params.get("first_frame_id"):
+        images["first_image"] = lookup.generation_file(params["first_frame_id"])
+    if params.get("last_frame_id"):
+        images["last_image"] = lookup.generation_file(params["last_frame_id"])
+    if params.get("speech_audio"):
+        images["speech_audio"] = Path(params["speech_audio"])
+    sources = {"chunk_idx": params.get("chunk_idx"), "first_frame_id": params.get("first_frame_id"),
+               "last_frame_id": params.get("last_frame_id"), "lipsync": bool(params.get("speech_audio"))}
+    return h3_plan(prompt, seed, aspect, int(params["num_frames"]), images, sources,
+                   audio_start_s=float(params.get("audio_start_s") or 0.0))
 
 
 def wan_s2v_plan(prompt: str, params: dict, seed: int, lookup) -> Plan:

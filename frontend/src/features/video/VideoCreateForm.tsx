@@ -24,6 +24,7 @@ import { cameraSummary } from '@/lib/camera'
 import { plainPrompt } from '@/lib/mentions'
 import { clampDuration, smoothBlockedReason, speechHint, VIDEO_ASPECTS, videoBlockedReason, VIDEO_MENTIONS, videoPayload, type VideoForm } from '@/lib/video'
 import { announce } from '@/stores/ui'
+import { LONGTAKE_MAX_S } from '@/lib/duration'
 import { AudioSlot } from './AudioSlot'
 import { LengthChip } from './videoDock'
 
@@ -117,7 +118,7 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
           {form.imageId && (
             <RefSlot label="End image" value={form.endImageId ?? null} onChange={(id) => set('endImageId', id)} removeLabel="Remove the end image" description="Optional. The clip lands on this frame." />
           )}
-          {models.some((m) => has(m, 'audio_in') && m.available) && <AudioSlot value={form.audioId ?? null} onChange={setAudio} maxS={15} />}
+          {models.some((m) => has(m, 'audio_in') && m.available) && <AudioSlot value={form.audioId ?? null} onChange={setAudio} maxS={LONGTAKE_MAX_S} />}
         </div>
       }
       promptLabel="Describe the clip"
@@ -169,7 +170,7 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
           estimate={estimate}
           icon={<Film aria-hidden />}
           blocked={blocked}
-          note={hasAudio ? 'Lip-synced to your audio, as long as it (up to 15 s).' : speechHint(form.prompt) ?? (form.endImageId && form.imageId ? 'Moves from your start picture to your end picture.' : form.imageId ? 'Starts on your image and moves from there.' : 'Made from your words alone.')}
+          note={hasAudio ? 'Lip-synced to your audio, as long as it.' : speechHint(form.prompt) ?? (form.endImageId && form.imageId ? 'Moves from your start picture to your end picture.' : form.imageId ? 'Starts on your image and moves from there.' : 'Made from your words alone.')}
           pending={pending}
         />
       }

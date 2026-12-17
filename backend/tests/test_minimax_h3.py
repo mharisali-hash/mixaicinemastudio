@@ -51,8 +51,13 @@ def test_create_video_with_h3(client, monkeypatch):
         g = db.get(Generation, r.json()["generation_id"])
         assert g.params["num_frames"] == 124 and g.params["duration_s"] == pytest.approx(123 / 24, abs=1e-3)
         assert g.params["last_frame_id"] == b["generation_id"]
-    bad = client.post("/api/videos/generate", json={"prompt": "x", "model": "minimax_h3", "duration_s": 20})
-    assert bad.status_code == 422 and "15.0 s" in bad.json()["detail"]
+    # past 15 s H3 makes it in pieces and joins them, like an LTX long take
+    r = client.post("/api/videos/generate", json={"prompt": "x", "model": "minimax_h3", "duration_s": 20})
+    assert r.status_code == 202, r.text
+    with SessionLocal() as db:
+        p = db.get(Generation, r.json()["generation_id"]).params
+        assert p["longtake"] and p["engine"] == "h3" and p["continuity"] == "i2v" and len(p["chunks"]) == 2
+        assert p["duration_s"] == 20 and p["num_frames"] == 481
 
     monkeypatch.setattr(get_settings(), "video_allow_noncommercial", False)
     assert mc.hidden(mc.MODELS["minimax_h3"]) and not mc.hidden(mc.MODELS["ltx23_hq"])
@@ -104,9 +109,9 @@ def test_create_video_defaults_and_audio(client, h3_engine, tmp_path):
     a = upload(client, "a.png", png_bytes(), "image/png").json()
     r = client.post("/api/videos/generate", json={"prompt": "waves", "duration_s": 5}).json()
     assert r["model_resolved"] == "minimax_h3"
-    # past 15 s the default is an LTX long take, as before
+    # past 15 s it stays on H3, in pieces
     assert client.post("/api/videos/generate", json={"prompt": "waves", "duration_s": 30}).json()["model_resolved"] \
-        == "ltx23_distilled"
+        == "minimax_h3"
     assert next(m for m in client.get("/api/models?type=video").json() if m["default"])["id"] == "minimax_h3"
 
     voice = upload(client, "v.wav", tone(tmp_path / "v.wav", 3.0), "audio/wav").json()
@@ -132,3 +137,24 @@ def test_a_13_second_shot_is_one_h3_take(h3_engine, tmp_path):
     params = {"lipsync_engine": "ltx"}
     shot_speech.timing(params, 13.0, allow_long=True)
     assert params["longtake"] is True  # LTX still needs its long take
+
+
+def test_long_h3_takes_are_made_in_pieces(h3_engine, tmp_path):
+    from app import longtake, shot_speech
+
+    chunks = longtake.h3_chunks(40)
+    # 961 frames: three pieces of at most 15 s, each starting on the last frame of the one before
+    assert len(chunks) == 3 and max(c["frames"] for c in chunks) <= 361
+    assert chunks[-1]["start_frame"] + chunks[-1]["frames"] == 961
+    assert longtake.is_long(16) and not longtake.is_long(15) and longtake.is_long(11, "ltx")
+
+    p = plan_generation("take_chunk", "he keeps talking", {
+        "engine": "h3", "chunk_idx": 1, "num_frames": 321, "first_image_path": str(tmp_path / "last_0.png"),
+        "speech_audio": "/v.wav", "audio_start_s": 15.0, "aspect_ratio": "9:16"}, 1, Lookup(tmp_path))
+    assert p.template == "minimax_h3" and set(p.images) == {"first_image", "speech_audio"}
+    assert p.inputs["audio_start_s"] == 15.0 and p.inputs["out_frames"] == 321 and p.inputs["width"] == 768
+
+    params = {"duration_s": 40}
+    shot_speech.timing(params, 40.0, allow_long=True)
+    assert params["engine"] == "h3" and params["continuity"] == "i2v" and len(params["chunks"]) == 3
+    assert longtake.estimate(40, engine="h3")["chunks"] == 3

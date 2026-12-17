@@ -223,7 +223,7 @@ MODELS: dict[str, Model] = {m.id: m for m in (
     Model("minimax_h3", "video", "MiniMax H3", "BEST",
           "Best quality video with sound from text, a start picture, or start and end pictures. Much slower: "
           "several minutes a clip, up to 15 s.",
-          ("t2v", "i2v", "flf", "audio", "audio_in"), "minimax_h3", max_duration_s=H3_MAX_S, est_seconds=420,
+          ("t2v", "i2v", "flf", "audio", "audio_in"), "minimax_h3", max_duration_s=None, est_seconds=420,
           licence="MiniMax H3 Community Licence: commercial use only under US$20M annual revenue; "
                   "not for the US, EU, UK or South Korea",
           noncommercial=True, vram_gb=19.8),

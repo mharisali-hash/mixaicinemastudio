@@ -426,7 +426,7 @@ def prepare_shot_generation(db: Session, shot: Shot, kind: str, prompt: str, par
 
         if not 1 <= duration <= get_settings().longtake_max_s:
             raise HTTPException(422, f"duration_s must be between 1 and {get_settings().longtake_max_s:g} seconds")
-        long = longtake.is_long(duration) and not models_catalog.h3_fits(duration)
+        long = longtake.is_long(duration)
         if long:
             longtake.init_params(params)
         else:

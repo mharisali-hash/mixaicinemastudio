@@ -383,7 +383,8 @@ def estimate_take(shot_id: str, duration_s: float | None = Query(None), db: Sess
     duration = duration_s if duration_s is not None else shot.duration_s
     if not 1 <= duration <= get_settings().longtake_max_s:
         raise HTTPException(422, f"duration_s must be between 1 and {get_settings().longtake_max_s:g} seconds")
-    return longtake.estimate(duration, longtake.measured_rate(db, cur.workspace_id))
+    engine = longtake.engine_of()
+    return longtake.estimate(duration, longtake.measured_rate(db, cur.workspace_id, engine), engine)
 
 
 @router.post("/shots/{shot_id}/ai/beats", response_model=JobOut, status_code=202)

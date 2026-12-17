@@ -48,7 +48,7 @@ export function AudioSlot({ value, onChange, maxS }: { value: string | null; onC
         kind="audio"
         max={1}
         title="Pick a voice or audio"
-        description="A speech or song from your library, or upload one. The clip lip-syncs to it and runs as long as it, up to 15 seconds."
+        description="A speech or song from your library, or upload one. The clip lip-syncs to it and runs as long as it."
         confirmLabel="Use this"
         onConfirm={(items) => {
           if (items[0]) onChange(items[0].id)
