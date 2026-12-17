@@ -73,6 +73,9 @@ QWEN_TURBO = "Wuli-Qwen-Image-2512-Turbo-LoRA-2steps-V1.0-bf16.safetensors"
 SINGLE_PASS_S = 256 / 24  # 257 frames, one LTX pass
 WAN_FPS = 16.0
 WAN_FRAMES = 81
+H3_MAX_S = 15.0
+H3_SIZES = {"16:9": (1344, 768), "9:16": (768, 1344), "1:1": (1024, 1024), "4:3": (1152, 864),
+            "2.39:1": (1536, 640)}
 SA3_LICENCE = "Stability AI Community Licence: free for commercial use under US$1M annual revenue"
 APACHE = "Apache-2.0: free for commercial use"
 # contract v32: weights licences, read from each model card / licence file on 2026-10-14
@@ -216,6 +219,14 @@ MODELS: dict[str, Model] = {m.id: m for m in (
     Model("wan22_t2v", "video", "Wan 2.2 14B", "NEW",
           "Text to video, no sound, about 5 seconds. Strong motion.", ("t2v",), "wan22_t2v",
           max_duration_s=5.0, est_seconds=120),
+    # 5 s at 1344x768 took 8.6 min cold on the server (17 Dec trial); est is a warm guess until history has runs
+    Model("minimax_h3", "video", "MiniMax H3", "BEST",
+          "Best quality video with sound from text, a start picture, or start and end pictures. Much slower: "
+          "several minutes a clip, up to 15 s.",
+          ("t2v", "i2v", "flf", "audio"), "minimax_h3", max_duration_s=H3_MAX_S, est_seconds=420,
+          licence="MiniMax H3 Community Licence: commercial use only under US$20M annual revenue; "
+                  "not for the US, EU, UK or South Korea",
+          noncommercial=True, vram_gb=19.8),
 
     Model("seedvr2", "upscale", "SeedVR2", "BEST", "Best video upscale: restores detail.", (), "upscale_seedvr2",
           default=True),
@@ -281,6 +292,8 @@ def nc_switch(m: Model) -> str | None:
         return "AUDIO_ALLOW_NONCOMMERCIAL"
     if m.type in ("image", "edit"):
         return "IMAGE_ALLOW_NONCOMMERCIAL"
+    if m.type == "video":
+        return "VIDEO_ALLOW_NONCOMMERCIAL"
     if m.type == "faceswap":
         # nothing in MODELS yet; stage 1 runs from scripts and app.faceswap checks the switch itself
         return "FACESWAP_ALLOW_NONCOMMERCIAL"
@@ -593,7 +606,7 @@ def measured_seconds(rows: list[dict]) -> dict[str, float]:
             if p["model3d"].get("quality") != "final":
                 continue
             key = f"{tpl}:{p['model3d'].get('engine')}"
-        per_second = tpl in ("ltx23_i2v", "ltx23_two_stage", "wan22_t2v") or tpl in AUDIO_TEMPLATES
+        per_second = tpl in ("ltx23_i2v", "ltx23_two_stage", "wan22_t2v", "minimax_h3") or tpl in AUDIO_TEMPLATES
         dur = p.get("duration_s") if per_second else None
         acc.setdefault(key, []).append(float(gpu) / float(dur) if dur else float(gpu))
     return {k: statistics.median(v[:15]) for k, v in acc.items()}
@@ -765,5 +778,13 @@ def wan_frames(duration_s: float) -> int:
     return max(17, min(WAN_FRAMES, n))
 
 
+def h3_frames(duration_s: float) -> int:
+    # H3 latents want 17n+5 frames at 24 fps (Comfy-Org's template rounds up the same way)
+    n = max(5, round(min(duration_s, H3_MAX_S) * 24))
+    return n + (5 - n % 17) % 17
+
+
 def video_frames(m: Model, duration_s: float, fps: float = 24.0) -> int:
+    if m.id == "minimax_h3":
+        return h3_frames(duration_s)
     return wan_frames(duration_s) if m.id == "wan22_t2v" else frames_for(duration_s, fps)

@@ -27,6 +27,7 @@ IMAGE_SIZES = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1024, 1024), "4
 VIDEO_SIZES = {"16:9": (832, 480), "9:16": (480, 832), "1:1": (640, 640), "4:3": (736, 544), "2.39:1": (960, 416)}
 # High quality LTX: final size (multiples of 64, so stage 1 at half size stays on the 32 grid)
 HQ_SIZES = {"16:9": (1280, 704), "9:16": (704, 1280), "1:1": (960, 960), "4:3": (1088, 832), "2.39:1": (1536, 640)}
+H3_SIZES = mc.H3_SIZES
 WAN_SIZES = {"16:9": (832, 480), "9:16": (480, 832), "1:1": (624, 624), "4:3": (704, 544), "2.39:1": (960, 400)}
 PORTRAIT_SIZE = (768, 1024)
 # Wan 2.2 S2V: its 480p sizes (a 14B model at 1280x704 doesn't fit the 20 GB cards), 77 frames a pass at 16 fps
@@ -50,7 +51,7 @@ TIMEOUTS = {"zimage_t2i": 900.0, "qwen_edit": 900.0, "ltx23_i2v": 3600.0, "ltx23
             "photo_cutout_mask": 300.0, "photo_sam_mask": 300.0,
             "image_upscale_zimage": 900.0, "image_upscale_seedvr2": 900.0, "image_upscale_esrgan": 300.0,
             "qwen_image_t2i": 1200.0, "flux2_klein_t2i": 600.0, "flux2_klein_edit": 900.0,
-            "ltx23_two_stage": 3600.0, "ltx23_ia2v": 3600.0, "ltx23_ia2v_extend": 3600.0, "wan22_t2v": 2400.0, "wan22_s2v": 10800.0,
+            "ltx23_two_stage": 3600.0, "ltx23_ia2v": 3600.0, "ltx23_ia2v_extend": 3600.0, "wan22_t2v": 2400.0, "minimax_h3": 5400.0, "wan22_s2v": 10800.0,
             "zimage_i2i": 900.0, "flux2_klein_i2i": 600.0, "qwen_image_i2i": 1200.0,
             "ace15_song": 900.0, "sa3_music": 600.0, "sa3_sfx": 600.0, "sa3_medium": 1200.0, "minimax_music3": 1800.0,
             "image_lineart": 300.0, "image_lineart_anime": 300.0, "image_depth": 300.0, "image_canny": 120.0,
@@ -74,7 +75,7 @@ LORA_FAMILIES = {"zimage_t2i", "zimage_i2i", "qwen_edit", "ltx23_i2v", "ltx23_ex
 RESTORE_TEMPLATES = {"photo_model_1x", "photo_face_restore", "photo_colourise", "photo_supir", "photo_cutout_mask",
                      "photo_sam_mask", "image_upscale_seedvr2"}
 # graphs where LTX writes the audio itself (no speech track)
-NATIVE_AUDIO = {"ltx23_i2v", "ltx23_two_stage", "ltx23_extend"}
+NATIVE_AUDIO = {"ltx23_i2v", "ltx23_two_stage", "ltx23_extend", "minimax_h3"}
 IMAGE_UPSCALE_TEMPLATES = {"image_upscale_zimage", "image_upscale_seedvr2", "image_upscale_esrgan"}
 UPSCALE_TEMPLATES = {"upscale_seedvr2", "upscale_flashvsr", "upscale_esrgan"}
 
@@ -541,6 +542,12 @@ def clip_plan(prompt: str, params: dict, seed: int, lookup, negative: str, loras
                   "fps": mc.WAN_FPS, "seed": seed}
         if negative:
             inputs["negative"] = negative
+        return Plan(m.template, inputs, images, [], "video", sources)
+    if m.id == "minimax_h3":
+        # no negative prompt: the turbo graph runs cfg-free; LoRAs stay off until some are made for H3
+        w, h = H3_SIZES.get(aspect, H3_SIZES["16:9"])
+        inputs = {"prompt": prompt, "width": w, "height": h, "num_frames": mc.h3_frames(duration), "fps": 24.0,
+                  "seed": seed}
         return Plan(m.template, inputs, images, [], "video", sources)
     fps = 24.0
     frames = min(frames_for(duration, fps), MAX_FRAMES)

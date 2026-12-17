@@ -558,3 +558,26 @@ def test_0028_seeds_packages_and_puts_everyone_but_admins_on_free(tmp_path):
     assert con.execute("SELECT count(*) FROM user").fetchone() == (2,)
     con.close()
     _alembic(db, "upgrade", "head")
+
+
+def test_0037_releases_minimax_h3_only_on_a_running_install(tmp_path):
+    fresh = tmp_path / "fresh.db"
+    _alembic(fresh, "upgrade", "0037")
+    con = sqlite3.connect(fresh)
+    # still empty, so ensure_baseline releases everything on first start
+    assert con.execute("SELECT COUNT(*) FROM right_release").fetchone()[0] == 0
+    con.close()
+
+    db = tmp_path / "live.db"
+    _alembic(db, "upgrade", "0036")
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO right_release (id, kind, key, released_at) VALUES ('a', 'model', 'ltx23_hq', '2026-12-01')")
+    con.commit()
+    con.close()
+    _alembic(db, "upgrade", "0037")
+    con = sqlite3.connect(db)
+    rows = {r[0] for r in con.execute("SELECT key FROM right_release WHERE kind = 'model'")}
+    con.close()
+    assert rows == {"ltx23_hq", "minimax_h3"}
+    _alembic(db, "downgrade", "0036")
+    _alembic(db, "upgrade", "head")

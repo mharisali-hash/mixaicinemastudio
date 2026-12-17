@@ -1,0 +1,155 @@
+{
+  "name": "minimax_h3",
+  "family": "minimax-h3",
+  "description": "MiniMax H3 (33B, video with sound) built from Comfy-Org's benchmark graph benchmarks/video_minimax_h3_t2v.json: fp8 model, nvfp4 Qwen3-VL text encoder, the FL2V 4-step turbo LoRA, res_multistep + simple scheduler, cfg-free BasicGuider. Optional first and last pictures go into MiniMaxH3ImageToVideo. Server trial 17 Dec: 5 s at 1344x768 took 8.6 min cold, peak 19.8 GB on one RTX 4000 Ada. Length must be 17n+5 frames at 24 fps.",
+  "inputs": {
+    "prompt": {
+      "type": "str",
+      "required": true,
+      "targets": [
+        [
+          "Positive",
+          "prompt"
+        ]
+      ]
+    },
+    "first_image": {
+      "type": "image",
+      "targets": [
+        [
+          "FirstImage",
+          "image"
+        ]
+      ],
+      "if_missing": {
+        "drop": [
+          "FirstImage",
+          "FirstScale"
+        ]
+      }
+    },
+    "last_image": {
+      "type": "image",
+      "required": false,
+      "targets": [
+        [
+          "LastImage",
+          "image"
+        ]
+      ],
+      "if_missing": {
+        "drop": [
+          "LastImage",
+          "LastScale"
+        ]
+      }
+    },
+    "width": {
+      "type": "int",
+      "default": 1344,
+      "multiple_of": 32,
+      "targets": [
+        [
+          "Positive",
+          "width"
+        ],
+        [
+          "FirstScale",
+          "width"
+        ],
+        [
+          "LastScale",
+          "width"
+        ]
+      ]
+    },
+    "height": {
+      "type": "int",
+      "default": 768,
+      "multiple_of": 32,
+      "targets": [
+        [
+          "Positive",
+          "height"
+        ],
+        [
+          "FirstScale",
+          "height"
+        ],
+        [
+          "LastScale",
+          "height"
+        ]
+      ]
+    },
+    "num_frames": {
+      "type": "int",
+      "default": 124,
+      "targets": [
+        [
+          "Positive",
+          "length"
+        ]
+      ]
+    },
+    "fps": {
+      "type": "float",
+      "default": 24.0,
+      "targets": [
+        [
+          "Save",
+          "frame_rate"
+        ]
+      ]
+    },
+    "seed": {
+      "type": "int",
+      "default": 0,
+      "targets": [
+        [
+          "Noise",
+          "noise_seed"
+        ]
+      ]
+    },
+    "filename_prefix": {
+      "type": "str",
+      "default": "mixai/h3",
+      "targets": [
+        [
+          "Save",
+          "filename_prefix"
+        ]
+      ]
+    }
+  },
+  "outputs": {
+    "video": {
+      "node": "Save",
+      "kind": "video"
+    }
+  },
+  "models": {
+    "diffusion_models": [
+      "minimax_h3_fl2va_pruned_fp8_scaled.safetensors"
+    ],
+    "text_encoders": [
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+    ],
+    "vae": [
+      "minimax_h3_video_vae_fp16.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
+    ],
+    "loras": [
+      "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
+    ]
+  },
+  "progress_weights": {
+    "Sampler": 12,
+    "UNet": 5,
+    "TextEncoder": 4,
+    "Decode": 3,
+    "AudioDecode": 1,
+    "Save": 1
+  }
+}

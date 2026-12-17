@@ -1002,7 +1002,8 @@
       "pixal3d_multiview_int8_convrot.safetensors",
       "ideogram4_fp8_scaled.safetensors",
       "ideogram4_unconditional_fp8_scaled.safetensors",
-      "wan2.2_s2v_14B_fp8_scaled.safetensors"
+      "wan2.2_s2v_14B_fp8_scaled.safetensors",
+      "minimax_h3_fl2va_pruned_fp8_scaled.safetensors"
      ]
     ],
     "weight_dtype": [
@@ -1046,7 +1047,8 @@
       "wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors",
       "wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors",
       "anima-turbo-lora-v0.2.safetensors",
-      "sdxl_lightning_8step_lora.safetensors"
+      "sdxl_lightning_8step_lora.safetensors",
+      "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
      ]
     ],
     "strength_model": [
@@ -1127,7 +1129,8 @@
       "qwen3vl_8b_int8_convrot.safetensors",
       "ministral-3-3b.safetensors",
       "t5xxl_fp8_e4m3fn_scaled.safetensors",
-      "qwen3vl_8b_fp8_scaled.safetensors"
+      "qwen3vl_8b_fp8_scaled.safetensors",
+      "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
      ]
     ],
     "type": [
@@ -1197,7 +1200,9 @@
       "qwen_image_2.1_vae_bf16.safetensors",
       "flux2-vae-ernie.safetensors",
       "trellis_2_shape_vae_bf16.safetensors",
-      "trellis_2_texture_vae_bf16.safetensors"
+      "trellis_2_texture_vae_bf16.safetensors",
+      "minimax_h3_video_vae_fp16.safetensors",
+      "minimax_h3_audio_vae_fp32.safetensors"
      ]
     ]
    }
@@ -7865,5 +7870,58 @@
   "search_aliases": null,
   "essentials_category": null,
   "has_intermediate_output": false
+ },
+ "BasicGuider": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "conditioning": [
+     "CONDITIONING"
+    ]
+   }
+  },
+  "output": [
+   "GUIDER"
+  ],
+  "name": "BasicGuider"
+ },
+ "MiniMaxH3ImageToVideo": {
+  "input": {
+   "required": {
+    "clip": [
+     "CLIP"
+    ],
+    "vae": [
+     "VAE"
+    ],
+    "prompt": [
+     "STRING"
+    ],
+    "width": [
+     "INT"
+    ],
+    "height": [
+     "INT"
+    ],
+    "length": [
+     "INT"
+    ]
+   },
+   "optional": {
+    "first_frame": [
+     "IMAGE"
+    ],
+    "last_frame": [
+     "IMAGE"
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "name": "MiniMaxH3ImageToVideo"
  }
 }

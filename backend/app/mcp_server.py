@@ -360,6 +360,9 @@ def generate_video(
                                                       "generation_id")] = None,
     end_image_id: Annotated[str | None, Field(description="Last frame; needs image_id")] = None,
     quality: Annotated[Literal["standard", "hq"] | None, Field(description="hq is slower")] = None,
+    model: Annotated[Literal["ltx23_distilled", "ltx23_hq", "wan22_t2v", "minimax_h3"] | None,
+                     Field(description="Empty: LTX-2.3. minimax_h3 (MiniMax H3) is the best quality with sound, "
+                                       "up to 15 s and several minutes a clip; wan22_t2v is text only, 5 s, silent")] = None,
     seed: Annotated[int | None, Field(ge=0, le=2**31 - 1)] = None,
     part_of: Annotated[str | None, Field(max_length=80, description=PART_OF)] = None,
 ) -> dict:
@@ -367,7 +370,7 @@ def generate_video(
     with acting(ctx, "generate") as (db, cur):
         out = videos.generate_video(VideoGenerateIn(prompt=prompt, duration_s=duration_s, aspect=aspect,
                                                     image_id=image_id, end_image_id=end_image_id, quality=quality,
-                                                    seed=seed, part_of=part_of), db=db, cur=cur)
+                                                    model=model, seed=seed, part_of=part_of), db=db, cur=cur)
         return {"items": [_item(out)], "jobs": [_job(out.job)] if out.job else [], "model": out.model_resolved}
 
 

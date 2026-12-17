@@ -14,7 +14,7 @@ from app import rights
 from app import prompt_enhance
 from app.config import get_settings
 from app.db import get_db
-from app.drivers.comfy import HQ_SIZES, VIDEO_SIZES, WAN_SIZES
+from app.drivers.comfy import H3_SIZES, HQ_SIZES, VIDEO_SIZES, WAN_SIZES
 from app.models import Generation, Job, MediaItem, new_id
 from app.schemas import VideoGenerateIn, VideoGenerateOut
 from app.security import CurrentUser, require_editor
@@ -49,7 +49,7 @@ def _aspect_of(g: Generation) -> str:
 
 
 def _size(m: mc.Model, aspect: str) -> tuple[int, int]:
-    table = {"wan22_t2v": WAN_SIZES, "ltx23_hq": HQ_SIZES}.get(m.id, VIDEO_SIZES)
+    table = {"wan22_t2v": WAN_SIZES, "ltx23_hq": HQ_SIZES, "minimax_h3": H3_SIZES}.get(m.id, VIDEO_SIZES)
     return table.get(aspect, table["16:9"])
 
 
@@ -86,8 +86,8 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     w, h = _size(m, aspect)
     fps = mc.WAN_FPS if m.id == "wan22_t2v" else longtake.FPS
     frames = mc.video_frames(m, body.duration_s, fps)
-    # Wan is capped at its trained 81 frames, so report what it will really make
-    duration = round((frames - 1) / fps, 3) if m.id == "wan22_t2v" else body.duration_s
+    # Wan is capped at its trained 81 frames and H3 rounds up to 17n+5, so report what they will really make
+    duration = round((frames - 1) / fps, 3) if m.id in ("wan22_t2v", "minimax_h3") else body.duration_s
     params = {"model": m.id, "aspect_ratio": aspect, "duration_s": duration, "fps": fps,
               "num_frames": frames, "width": w, "height": h,
               "smooth_motion": body.smooth_motion, "user_prompt": mn.plain(body.prompt).strip(),

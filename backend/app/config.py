@@ -128,6 +128,9 @@ class Settings(BaseSettings):
     # MiniMax-Music3 (revenue-capped community licence) and OmniVoice (CC-BY-NC weights). On while the owner
     # tests; false hides both, refuses them with a 422 and makes VoxCPM2 the default speech engine
     audio_allow_noncommercial: bool = True
+    # MiniMax H3 video (revenue-capped community licence that also excludes the US, EU, UK and South Korea).
+    # On while the owner tests; false hides it and refuses it with a 422
+    video_allow_noncommercial: bool = True
     # aerab for Arabic-script languages (contract v23): the master switch keeps its old name so existing
     # .env files carry on; aerab_languages says which languages it covers
     # the vision model looks at every finished picture (and a frame of each video) for anything nude or sexual;

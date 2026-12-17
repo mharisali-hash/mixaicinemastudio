@@ -26,7 +26,7 @@ LOAD_S = {"zimage_turbo": 15, "flux2_klein": 12, "qwen_image_2512": 35, "qwen_im
           "realvis_xl5": 10, "illustrious_xl2": 10, "anima": 8, "zimage_base": 20, "hidream_o1": 25,
           "ernie_image_turbo": 35, "krea2_turbo": 30, "flux2_klein_9b": 20, "flux2_klein_9b_edit": 20,
           "qwen_image_21": 40, "chroma1_hd": 30, "wan22_still": 60,
-          "ltx23_distilled": 45, "ltx23_hq": 60, "wan22_t2v": 60,
+          "ltx23_distilled": 45, "ltx23_hq": 60, "wan22_t2v": 60, "minimax_h3": 120,
           # audio: guesses until the GPU box has run some (warm rates are the catalog's est_seconds / 30)
           "ace15_turbo": 8, "sa3_small_music": 5, "sa3_small_sfx": 5, "sa3_medium": 10, "minimax_music3": 20,
           # 3D: the engine plus two VAEs, DINOv3, BiRefNet (and MoGe for Pixal3D)
@@ -161,7 +161,7 @@ def _p80(vals: list[float]) -> float:
 def _plan(kind: str, model: str | None, speed: str | None, duration_s: float | None,
           width: int | None, height: int | None) -> dict:
     """What we're estimating: key, load key, unit size, warm rough seconds per unit, load seconds."""
-    from app.drivers.comfy import HQ_SIZES, VIDEO_SIZES, WAN_SIZES
+    from app.drivers.comfy import H3_SIZES, HQ_SIZES, VIDEO_SIZES, WAN_SIZES
 
     if kind == "upscale":
         from app import upscale, upscale_image
@@ -210,7 +210,7 @@ def _plan(kind: str, model: str | None, speed: str | None, duration_s: float | N
 
     if kind in ("video", "take"):
         m = mc.get(model, "video")
-        table = {"wan22_t2v": WAN_SIZES, "ltx23_hq": HQ_SIZES}.get(m.id, VIDEO_SIZES)
+        table = {"wan22_t2v": WAN_SIZES, "ltx23_hq": HQ_SIZES, "minimax_h3": H3_SIZES}.get(m.id, VIDEO_SIZES)
         ref_w, ref_h = table["16:9"]
         w, h = width or ref_w, height or ref_h
         # est_seconds is a typical 5 s clip at the model's 16:9 size
