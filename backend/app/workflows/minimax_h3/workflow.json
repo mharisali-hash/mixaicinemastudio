@@ -5,7 +5,7 @@
    "title": "UNet"
   },
   "inputs": {
-   "unet_name": "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
+   "unet_name": "minimax_h3_fl2va_pruned_w4a8_mixed.safetensors",
    "weight_dtype": "default"
   }
  },
@@ -155,7 +155,7 @@
   },
   "inputs": {
    "model": [
-    "2",
+    "24",
     0
    ],
    "scheduler": "simple",
@@ -170,7 +170,7 @@
   },
   "inputs": {
    "model": [
-    "2",
+    "24",
     0
    ],
    "conditioning": [
@@ -347,6 +347,27 @@
    ],
    "start_index": 0.0,
    "duration": 5.0
+  }
+ },
+ "24": {
+  "class_type": "BlockSparseAttention",
+  "_meta": {
+   "title": "Sparse"
+  },
+  "inputs": {
+   "model": [
+    "2",
+    0
+   ],
+   "selection": "sol-attn",
+   "selection.tau": 1.0,
+   "start_percent": 0.0,
+   "end_percent": 1.0,
+   "dense_blocks": "",
+   "min_tokens": 4096,
+   "extra_tokens": 256,
+   "sink_conditioning": "exact_kv_and_rows",
+   "verbose": false
   }
  }
 }

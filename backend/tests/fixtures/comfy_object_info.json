@@ -1003,7 +1003,8 @@
       "ideogram4_fp8_scaled.safetensors",
       "ideogram4_unconditional_fp8_scaled.safetensors",
       "wan2.2_s2v_14B_fp8_scaled.safetensors",
-      "minimax_h3_fl2va_pruned_fp8_scaled.safetensors"
+      "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
+      "minimax_h3_fl2va_pruned_w4a8_mixed.safetensors"
      ]
     ],
     "weight_dtype": [
@@ -7956,5 +7957,19 @@
    "CONDITIONING"
   ],
   "name": "MiniMaxH3AddGuide"
+ },
+ "BlockSparseAttention": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL"
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "name": "BlockSparseAttention",
+  "category": "model_patches"
  }
 }

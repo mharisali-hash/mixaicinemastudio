@@ -24,7 +24,9 @@ def test_template_with_and_without_pictures():
     pos = node(g, "Positive")
     assert "first_frame" not in pos and "last_frame" not in pos and (pos["width"], pos["length"]) == (768, 124)
     assert node(g, "Save")["audio"] == [find_node(g, "AudioDecode"), 0]
-    assert node(g, "Scheduler")["model"] == [find_node(g, "Turbo"), 0]
+    # W4A8 model -> turbo LoRA -> sparse attention -> sampler (h3lite's settings, 17 Dec compare)
+    assert node(g, "Scheduler")["model"] == node(g, "Guider")["model"] == [find_node(g, "Sparse"), 0]
+    assert node(g, "Sparse")["model"] == [find_node(g, "Turbo"), 0] and "w4a8" in node(g, "UNet")["unet_name"]
 
     g, _ = build("minimax_h3", {"prompt": "x", "first_image": "a.png", "last_image": "b.png", "width": 1344,
                                 "height": 768})
