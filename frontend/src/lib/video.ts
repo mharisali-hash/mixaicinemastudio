@@ -28,6 +28,8 @@ export interface VideoForm {
   imageId: string | null
   // needs a start image and a first+last frame model
   endImageId?: string | null
+  // a speech or song the clip lip-syncs to (models with 'audio_in'); it sets the length
+  audioId?: string | null
   smooth: boolean
   seed: string
   camera?: CameraSetting
@@ -56,9 +58,10 @@ export function smoothBlockedReason(m: ModelInfo | undefined, durationS: number)
 }
 
 /** Why this model can't make the clip as set up, in words a person can act on; null when it can. */
-export function videoBlockedReason(m: ModelInfo, hasImage: boolean, hasEnd = false): string | null {
+export function videoBlockedReason(m: ModelInfo, hasImage: boolean, hasEnd = false, hasAudio = false): string | null {
   if (hasImage && !has(m, 'i2v')) return `${m.label} works from text only. Remove the start image to use it.`
   if (hasEnd && !has(m, 'flf')) return `${m.label} can't land on an end image. Remove the end image to use it.`
+  if (hasAudio && !has(m, 'audio_in')) return `${m.label} can't follow a sound file. Remove the audio to use it.`
   return null
 }
 
@@ -105,6 +108,7 @@ export function videoPayload(f: VideoForm, m: ModelInfo): VideoGenerateRequest {
   }
   if (f.imageId && has(m, 'i2v')) body.image_id = f.imageId
   if (body.image_id && f.endImageId && has(m, 'flf')) body.end_image_id = f.endImageId
+  if (f.audioId && has(m, 'audio_in')) body.audio_id = f.audioId
   const seed = Number.parseInt(f.seed, 10)
   if (Number.isFinite(seed) && seed >= 0) body.seed = seed
   if (f.smooth && !smoothBlockedReason(m, body.duration_s)) body.smooth_motion = true

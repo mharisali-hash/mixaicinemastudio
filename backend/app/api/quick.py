@@ -48,7 +48,7 @@ class QuickIn(BaseModel):
     image_speed: str | None = None
     video_quality: Literal["standard", "hq"] | None = None
     smooth_motion: bool | None = None
-    lipsync_engine: Literal["ltx", "wan_s2v"] | None = None
+    lipsync_engine: Literal["ltx", "wan_s2v", "h3"] | None = None
     brand_kit_id: str | None = None  # contract v7: saved as project.settings.brand_kit_id
     template_id: str | None = Field(None, max_length=80)  # its planner notes steer the outline
     brand_closing: Literal["auto", "ai_packshot", "logo_reveal", "none"] | None = None

@@ -7923,5 +7923,38 @@
    "LATENT"
   ],
   "name": "MiniMaxH3ImageToVideo"
+ },
+ "MiniMaxH3AddGuide": {
+  "input": {
+   "required": {
+    "positive": [
+     "CONDITIONING"
+    ],
+    "latent": [
+     "LATENT"
+    ],
+    "vae": [
+     "VAE"
+    ],
+    "audio_vae": [
+     "VAE"
+    ],
+    "frame_idx": [
+     "INT"
+    ]
+   },
+   "optional": {
+    "image": [
+     "IMAGE"
+    ],
+    "audio": [
+     "AUDIO"
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "name": "MiniMaxH3AddGuide"
  }
 }

@@ -223,7 +223,7 @@ MODELS: dict[str, Model] = {m.id: m for m in (
     Model("minimax_h3", "video", "MiniMax H3", "BEST",
           "Best quality video with sound from text, a start picture, or start and end pictures. Much slower: "
           "several minutes a clip, up to 15 s.",
-          ("t2v", "i2v", "flf", "audio"), "minimax_h3", max_duration_s=H3_MAX_S, est_seconds=420,
+          ("t2v", "i2v", "flf", "audio", "audio_in"), "minimax_h3", max_duration_s=H3_MAX_S, est_seconds=420,
           licence="MiniMax H3 Community Licence: commercial use only under US$20M annual revenue; "
                   "not for the US, EU, UK or South Korea",
           noncommercial=True, vram_gb=19.8),
@@ -279,7 +279,36 @@ QUALITIES = {"standard": "ltx23_distilled", "hq": "ltx23_hq"}
 
 
 def default_for(type_: str) -> Model:
+    if type_ == "video" and video_engine() == "h3":
+        return MODELS["minimax_h3"]
     return next(m for m in MODELS.values() if m.type == type_ and m.default)
+
+
+def video_engine() -> str:
+    """VIDEO_ENGINE: "h3" makes MiniMax H3 the default for clips and takes up to H3_MAX_S, while it is allowed
+    and installed; anything else (or H3 switched off) is LTX-2.3 as before."""
+    from app.config import get_settings
+
+    if str(get_settings().video_engine or "").lower() != "h3":
+        return "ltx"
+    return "h3" if _usable("minimax_h3") else "ltx"
+
+
+def lipsync_engine(wanted: str | None) -> str:
+    """h3 only while H3 is allowed and installed; Wan S2V stands in for it otherwise."""
+    if wanted == "h3" and not _usable("minimax_h3"):
+        return "wan_s2v"
+    return wanted or "wan_s2v"
+
+
+def h3_render_frames(frames: int) -> int:
+    """The 17n+5 count H3 renders so that at least `frames` come out (the graph cuts the rest)."""
+    frames = max(5, int(frames))
+    return min(h3_frames(H3_MAX_S), frames + (5 - frames % 17) % 17)
+
+
+def h3_fits(duration_s: float | None) -> bool:
+    return video_engine() == "h3" and (duration_s is None or float(duration_s) <= H3_MAX_S + 1e-6)
 
 
 def audio_default(kind: str) -> Model:
@@ -410,7 +439,8 @@ def resolve_auto(type_: str, prompt: str = "", *, count: int = 1, refs: int = 0,
         picks.sort(key=lambda p: p[0] != "qwen_image_edit_2511")
         picks.append(("qwen_image_edit_2511", "default"))
     elif type_ == "video":
-        picks = [("ltx23_hq", "high quality asked for")] if quality == "hq" else []
+        picks = [("minimax_h3", "default video engine")] if video_engine() == "h3" else []
+        picks += [("ltx23_hq", "high quality asked for")] if quality == "hq" else []
         picks.append(("ltx23_distilled", "video with sound"))
     elif type_ == "audio":
         m = audio_default(kind or "song")
@@ -625,7 +655,8 @@ def model_out(m: Model, av: dict, measured: dict[str, float] | None = None) -> d
         source = "measured"
     out = {
         "id": m.id, "type": m.type, "label": m.label, "badge": m.badge, "description": m.description,
-        "capabilities": caps, "available": av["available"], "reason": av["reason"], "default": m.default,
+        "capabilities": caps, "available": av["available"], "reason": av["reason"],
+        "default": m.id == default_for("video").id if m.type == "video" else m.default,
         "est_seconds": round(est) if est is not None else None, "estimate_source": source,
     }
     if m.speeds:
@@ -710,8 +741,8 @@ def clean_project_settings(current: dict, patch: dict) -> dict:
         elif key == "smooth_motion":
             val = bool(val)
         elif key == "lipsync_engine":
-            if val not in ("ltx", "wan_s2v"):
-                raise HTTPException(422, "lipsync_engine must be one of: ltx, wan_s2v")
+            if val not in ("ltx", "wan_s2v", "h3"):
+                raise HTTPException(422, "lipsync_engine must be one of: ltx, wan_s2v, h3")
         elif key == "brand_closing":
             if val not in ("auto", "ai_packshot", "logo_reveal", "none"):
                 raise HTTPException(422, "brand_closing must be one of: auto, ai_packshot, logo_reveal, none")

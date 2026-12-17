@@ -39,6 +39,18 @@ def _start_image(db: Session, workspace_id: str, image_id: str, what: str = "Sta
     return g
 
 
+def _audio(db: Session, workspace_id: str, audio_id: str) -> Generation:
+    """A Library audio item (uploads included) or a finished audio generation id."""
+    item = db.get(MediaItem, audio_id)
+    g = db.get(Generation, item.generation_id) if item is not None and item.workspace_id == workspace_id \
+        and item.generation_id else db.get(Generation, audio_id)
+    if g is None or g.workspace_id != workspace_id:
+        raise HTTPException(404, "Audio not found")
+    if not (g.media_type or "").startswith("audio/") or g.status not in lib.FINISHED or not g.file_path:
+        raise HTTPException(422, "The audio isn't a finished sound file")
+    return g
+
+
 def _aspect_of(g: Generation) -> str:
     """The supported video aspect closest to the start image, so a portrait photo stays portrait."""
     w, h = lib._image_dims(g)
@@ -65,6 +77,16 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     mentioned = mn.resolve(db, cur.workspace_id, prompt, budget=0)
     prompt = mentioned.prompt
     m, chosen = rights.choose(db, body.model, "video", prompt, quality=body.quality)
+    sound = _audio(db, cur.workspace_id, body.audio_id) if body.audio_id else None
+    if sound is not None:
+        if m.id != "minimax_h3":
+            raise HTTPException(422, f"{m.label} can't follow a sound file; pick MiniMax H3")
+        # the clip runs as long as the sound, up to what H3 makes in one go
+        heard = lib._dims_of(sound)[2] or (sound.params or {}).get("duration_s") or body.duration_s
+        body = body.model_copy(update={"duration_s": round(min(float(heard), mc.H3_MAX_S), 3)})
+    elif m.id == "minimax_h3" and body.model in (None, "", mc.AUTO) and body.duration_s > mc.H3_MAX_S:
+        # H3 is only the default up to 15 s; a longer clip is an LTX long take, as before
+        m, chosen = rights.choose(db, "ltx23_distilled", "video", prompt)
     mc.check_video(m, has_image=bool(body.image_id or body.end_image_id), duration_s=body.duration_s,
                    smooth_motion=body.smooth_motion)
     if body.end_image_id:
@@ -103,6 +125,9 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
         params["last_frame_id"] = end.id
         # the worker ties the prompt to the start picture's person (app.frame_journey)
         params["journey"] = {"status": "pending"}
+    if sound is not None:
+        params.update(speech_audio=str(get_settings().data_dir / sound.file_path), audio_start_s=0.0,
+                      lipsync_engine="h3", speech_generation_id=sound.id)
     if body.negative:
         params["negative"] = body.negative.strip()
     if long_take:

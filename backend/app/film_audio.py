@@ -19,6 +19,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app import audio_analysis as aa
 from app import audio_edit as ae
+from app import models_catalog as mc
 from app import shot_speech as ss
 from app import storyboard as sb
 from app.config import get_settings
@@ -31,8 +32,8 @@ log = logging.getLogger("mixai.film_audio")
 
 PIECE_S = 10.0  # one LTX pass; a longer cut becomes consecutive shots
 # LTX's mouth goes still more often the longer a lip-synced take runs; speaking pieces stay short there
-LIPSYNC_PIECE_S = {"ltx": 6.0, "wan_s2v": PIECE_S}
-LIPSYNC_ENGINES = ("ltx", "wan_s2v")
+LIPSYNC_PIECE_S = {"ltx": 6.0, "wan_s2v": PIECE_S, "h3": 15.0}  # H3: one clip of up to 15 s
+LIPSYNC_ENGINES = ("ltx", "wan_s2v", "h3")
 SILENT_S = (2.0, 4.0)
 LONG_LINE_S = 9.0
 _BREAK = re.compile(r"(?<=[.!?۔؟])\s+|(?<=[,،;])\s+")
@@ -202,7 +203,7 @@ def pieces(cuts: list[dict], max_s: float = PIECE_S) -> list[dict]:
 def lipsync_engine(project) -> str:
     """The film's lip-sync engine: its own choice, else the server's FILM_LIPSYNC_ENGINE."""
     e = ((project.settings or {}) if project is not None else {}).get("lipsync_engine")
-    return e if e in LIPSYNC_ENGINES else get_settings().film_lipsync_engine
+    return mc.lipsync_engine(e if e in LIPSYNC_ENGINES else get_settings().film_lipsync_engine)
 
 
 def words_in(bts: list[dict], who: str, a: float, b: float) -> str:

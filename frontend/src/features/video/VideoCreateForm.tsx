@@ -18,12 +18,13 @@ import { useGenEstimate } from '@/hooks/useGenEstimate'
 import { withBrand } from '@/lib/brand'
 import { formatDuration } from '@/lib/duration'
 import { localEstimate } from '@/lib/estimate'
-import { pickModel } from '@/lib/models'
+import { has, pickModel } from '@/lib/models'
 import type { VideoAspect, VideoGenerateRequest } from '@/lib/types'
 import { cameraSummary } from '@/lib/camera'
 import { plainPrompt } from '@/lib/mentions'
 import { clampDuration, smoothBlockedReason, speechHint, VIDEO_ASPECTS, videoBlockedReason, VIDEO_MENTIONS, videoPayload, type VideoForm } from '@/lib/video'
 import { announce } from '@/stores/ui'
+import { AudioSlot } from './AudioSlot'
 import { LengthChip } from './videoDock'
 
 export interface VideoRun {
@@ -47,7 +48,8 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
   const brand = useBrandChoice()
   const set = <K extends keyof VideoForm>(k: K, v: VideoForm[K]) => setForm((f) => ({ ...f, [k]: v }))
   const hasEnd = !!form.imageId && !!form.endImageId
-  const blockedBy = (m: Parameters<typeof videoBlockedReason>[0]) => videoBlockedReason(m, !!form.imageId, hasEnd)
+  const hasAudio = !!form.audioId
+  const blockedBy = (m: Parameters<typeof videoBlockedReason>[0]) => videoBlockedReason(m, !!form.imageId, hasEnd, hasAudio)
   const { models, model, send, effective } = useDockModels('video', form.model, { blocked: blockedBy, prompt: form.prompt })
   const duration = clampDuration(form.durationS, effective)
   const smoothOff = smoothBlockedReason(effective, duration)
@@ -59,8 +61,8 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
 
   const blocked = !send
     ? 'No video model is available right now.'
-    : videoBlockedReason(send, !!form.imageId, hasEnd)
-      ? videoBlockedReason(send, !!form.imageId, hasEnd)
+    : videoBlockedReason(send, !!form.imageId, hasEnd, hasAudio)
+      ? videoBlockedReason(send, !!form.imageId, hasEnd, hasAudio)
       : plainPrompt(form.prompt).trim().length < 3
         ? 'Describe the clip first.'
         : null
@@ -76,19 +78,28 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
       announce('Start image removed, so the end image went too.')
       return
     }
-    if (id && model && videoBlockedReason(model, true, hasEnd)) {
-      const next = pickModel(models.filter((m) => !videoBlockedReason(m, true, hasEnd)))
+    if (id && model && videoBlockedReason(model, true, hasEnd, hasAudio)) {
+      const next = pickModel(models.filter((m) => !videoBlockedReason(m, true, hasEnd, hasAudio)))
       setForm((f) => ({ ...f, imageId: id, model: next?.id, durationS: clampDuration(f.durationS, next) }))
       announce(`${model.label} can't start from an image, so ${next?.label ?? 'another model'} is selected.`)
       return
     }
     set('imageId', id)
   }
+  const setAudio = (id: string | null) => {
+    if (id && model && !has(model, 'audio_in')) {
+      const next = pickModel(models.filter((m) => has(m, 'audio_in') && !videoBlockedReason(m, !!form.imageId, hasEnd, true)))
+      setForm((f) => ({ ...f, audioId: id, model: next?.id, durationS: clampDuration(f.durationS, next) }))
+      announce(`${model.label} can't follow a sound file, so ${next?.label ?? 'another model'} is selected.`)
+      return
+    }
+    set('audioId', id)
+  }
 
   const submit = () => {
     if (blocked || pending || !send) return
     const body = withBrand({ ...videoPayload({ ...form, durationS: duration }, send), ...magic.fields() }, brand.sendId)
-    const summary = [model?.label, formatDuration(duration), form.aspect, body.end_image_id ? 'start → end' : form.imageId ? 'from a picture' : null, cameraSummary(form.camera) || null, body.smooth_motion ? 'smooth ×2' : null]
+    const summary = [model?.label, formatDuration(duration), form.aspect, body.end_image_id ? 'start → end' : form.imageId ? 'from a picture' : null, body.audio_id ? 'follows your audio' : null, cameraSummary(form.camera) || null, body.smooth_motion ? 'smooth ×2' : null]
       .filter(Boolean)
       .join(' · ')
     onRun({ form: { ...form, model: model?.id, durationS: duration }, body, summary })
@@ -106,6 +117,7 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
           {form.imageId && (
             <RefSlot label="End image" value={form.endImageId ?? null} onChange={(id) => set('endImageId', id)} removeLabel="Remove the end image" description="Optional. The clip lands on this frame." />
           )}
+          {models.some((m) => has(m, 'audio_in') && m.available) && <AudioSlot value={form.audioId ?? null} onChange={setAudio} maxS={15} />}
         </div>
       }
       promptLabel="Describe the clip"
@@ -157,7 +169,7 @@ export function VideoCreateForm({ form, setForm, modelPicked, onRun, pending, er
           estimate={estimate}
           icon={<Film aria-hidden />}
           blocked={blocked}
-          note={speechHint(form.prompt) ?? (form.endImageId && form.imageId ? 'Moves from your start picture to your end picture.' : form.imageId ? 'Starts on your image and moves from there.' : 'Made from your words alone.')}
+          note={hasAudio ? 'Lip-synced to your audio, as long as it (up to 15 s).' : speechHint(form.prompt) ?? (form.endImageId && form.imageId ? 'Moves from your start picture to your end picture.' : form.imageId ? 'Starts on your image and moves from there.' : 'Made from your words alone.')}
           pending={pending}
         />
       }

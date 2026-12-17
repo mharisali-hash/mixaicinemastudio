@@ -4,7 +4,7 @@ import { VIDEO_HQ, VIDEO_STANDARD } from '@/lib/models'
 import type { ModelInfo } from '@/lib/types'
 
 export type RenderQuality = 'standard' | 'hq'
-export type LipsyncEngine = 'ltx' | 'wan_s2v'
+export type LipsyncEngine = 'ltx' | 'wan_s2v' | 'h3'
 
 export const HQ_LONG_TAKE_REASON = 'High quality renders single-chunk shots only, so long takes use Standard.'
 export const SMOOTH_LONG_TAKE_REASON = 'Smooth motion works on single-chunk shots only, so it is skipped for long takes.'

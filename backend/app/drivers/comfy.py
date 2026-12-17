@@ -366,7 +366,8 @@ def _plan(kind: str, prompt: str, params: dict, seed: int, lookup) -> Plan:
         w, h = _size(params, VIDEO_SIZES.get(aspect, VIDEO_SIZES["16:9"]), 32)
         fps = float(params.get("fps") or 24)
         frames = int(params["num_frames"]) if params.get("num_frames") else frames_for(float(params.get("duration_s") or 5), fps)
-        frames = min(frames, MAX_FRAMES)
+        if not mc.h3_fits((frames - 1) / fps):
+            frames = min(frames, MAX_FRAMES)
         images: dict[str, Path | list[Path]] = {"first_image": lookup.generation_file(first)}
         if last:
             images["last_image"] = lookup.generation_file(last)
@@ -374,6 +375,8 @@ def _plan(kind: str, prompt: str, params: dict, seed: int, lookup) -> Plan:
         if negative:
             inputs["negative"] = negative
         sources = {"first_frame_id": first, "last_frame_id": last}
+        if mc.h3_fits((frames - 1) / fps):
+            return h3_plan(prompt, seed, aspect, frames, images, sources)
         if params.get("quality") == "hq":
             return hq_plan(inputs, images, aspect, params, loras, sources)
         if params.get("smooth_motion"):
@@ -424,7 +427,23 @@ def hq_plan(inputs: dict, images: dict, aspect: str, params: dict, loras, source
 
 def _lipsync_engine(params: dict) -> str:
     # the film's choice (film_audio.attach), else the server default
-    return params.get("lipsync_engine") or get_settings().film_lipsync_engine
+    return mc.lipsync_engine(params.get("lipsync_engine") or get_settings().film_lipsync_engine)
+
+
+def h3_plan(prompt: str, seed: int, aspect: str, frames: int, images: dict, sources: dict, *,
+            audio_start_s: float = 0.0) -> Plan:
+    """MiniMax H3 at 24 fps: it renders 17n+5 frames, so the graph cuts picture and sound back to `frames`.
+    With images["speech_audio"] the voice is trimmed to the take's window and pinned from frame 0 (lip sync)."""
+    w, h = H3_SIZES.get(aspect, H3_SIZES["16:9"])
+    render = mc.h3_render_frames(frames)
+    frames = min(frames, render)
+    inputs: dict[str, Any] = {"prompt": prompt, "width": w, "height": h, "num_frames": render, "fps": 24.0,
+                              "seed": seed}
+    if render != frames:
+        inputs.update(out_frames=frames, out_s=round(frames / 24.0, 4))
+    if "speech_audio" in images:
+        inputs.update(audio_start_s=round(float(audio_start_s), 4), audio_s=round(frames / 24.0, 4))
+    return Plan("minimax_h3", inputs, images, [], "video", {**sources, "model": "minimax_h3", "engine": "h3"})
 
 
 def wan_s2v_plan(prompt: str, params: dict, seed: int, lookup) -> Plan:
@@ -465,9 +484,21 @@ def lipsync_plan(prompt: str, params: dict, seed: int, lookup, negative: str, lo
     TrimAudioDuration to [audio_start_s, +duration]. Draft is one pass at the draft size; "hq" is the two-pass
     graph at HQ size, its first pass at half."""
     first = params.get("first_frame_id")
+    engine = _lipsync_engine(params)
+    if engine == "h3":
+        aspect = params.get("aspect_ratio") or lookup.project_aspect(params.get("project_id")) or "16:9"
+        fps = float(params.get("fps") or 24)
+        frames = int(params["num_frames"]) if params.get("num_frames") else \
+            round(float(params.get("duration_s") or 5) * 24) + 1
+        frames = round((frames - 1) * 24 / fps) + 1  # H3 is 24 fps whatever the take planned
+        images: dict[str, Path | list[Path]] = {"speech_audio": Path(params["speech_audio"])}
+        if first:
+            images["first_image"] = lookup.generation_file(first)
+        return h3_plan(prompt, seed, aspect, frames, images, {"first_frame_id": first, "lipsync": True},
+                       audio_start_s=float(params.get("audio_start_s") or 0.0))
     if not first:
         raise ComfyError("A lip-sync take needs params.first_frame_id (the angle keyframe)")
-    if _lipsync_engine(params) == "wan_s2v":
+    if engine == "wan_s2v":
         return wan_s2v_plan(prompt, params, seed, lookup)
     aspect = params.get("aspect_ratio") or lookup.project_aspect(params.get("project_id")) or "16:9"
     final = params.get("quality") == "hq"
@@ -545,10 +576,8 @@ def clip_plan(prompt: str, params: dict, seed: int, lookup, negative: str, loras
         return Plan(m.template, inputs, images, [], "video", sources)
     if m.id == "minimax_h3":
         # no negative prompt: the turbo graph runs cfg-free; LoRAs stay off until some are made for H3
-        w, h = H3_SIZES.get(aspect, H3_SIZES["16:9"])
-        inputs = {"prompt": prompt, "width": w, "height": h, "num_frames": mc.h3_frames(duration), "fps": 24.0,
-                  "seed": seed}
-        return Plan(m.template, inputs, images, [], "video", sources)
+        frames = int(params.get("num_frames") or mc.h3_frames(duration))
+        return h3_plan(prompt, seed, aspect, frames, images, sources)
     fps = 24.0
     frames = min(frames_for(duration, fps), MAX_FRAMES)
     w, h = VIDEO_SIZES.get(aspect, VIDEO_SIZES["16:9"])

@@ -1,7 +1,7 @@
 {
   "name": "minimax_h3",
   "family": "minimax-h3",
-  "description": "MiniMax H3 (33B, video with sound) built from Comfy-Org's benchmark graph benchmarks/video_minimax_h3_t2v.json: fp8 model, nvfp4 Qwen3-VL text encoder, the FL2V 4-step turbo LoRA, res_multistep + simple scheduler, cfg-free BasicGuider. Optional first and last pictures go into MiniMaxH3ImageToVideo. Server trial 17 Dec: 5 s at 1344x768 took 8.6 min cold, peak 19.8 GB on one RTX 4000 Ada. Length must be 17n+5 frames at 24 fps.",
+  "description": "MiniMax H3 (33B, video with sound) built from Comfy-Org's benchmark graph benchmarks/video_minimax_h3_t2v.json: fp8 model, nvfp4 Qwen3-VL text encoder, the FL2V 4-step turbo LoRA, res_multistep + simple scheduler, cfg-free BasicGuider. Optional first and last pictures go into MiniMaxH3ImageToVideo. Server trial 17 Dec: 5 s at 1344x768 took 8.6 min cold, peak 19.8 GB on one RTX 4000 Ada. Length must be 17n+5 frames at 24 fps. speech_audio (lip sync, 17 Dec trial rated excellent) is trimmed to the take's window and pinned from frame 0 with MiniMaxH3AddGuide, the start picture with it. out_frames / out_s cut the 17n+5 render back to the length the caller planned.",
   "inputs": {
     "prompt": {
       "type": "str",
@@ -121,6 +121,85 @@
           "filename_prefix"
         ]
       ]
+    },
+    "speech_audio": {
+      "type": "image",
+      "targets": [
+        [
+          "SpeechAudio",
+          "audio"
+        ]
+      ],
+      "if_missing": {
+        "drop": [
+          "SpeechAudio",
+          "SpeechTrim",
+          "AudioGuide"
+        ],
+        "bypass": {
+          "AudioGuide": {
+            "0": "positive"
+          }
+        }
+      }
+    },
+    "audio_start_s": {
+      "type": "float",
+      "default": 0.0,
+      "targets": [
+        [
+          "SpeechTrim",
+          "start_index"
+        ]
+      ]
+    },
+    "audio_s": {
+      "type": "float",
+      "default": 15.0,
+      "targets": [
+        [
+          "SpeechTrim",
+          "duration"
+        ]
+      ]
+    },
+    "out_frames": {
+      "type": "int",
+      "targets": [
+        [
+          "Cut",
+          "length"
+        ]
+      ],
+      "if_missing": {
+        "drop": [
+          "Cut"
+        ],
+        "bypass": {
+          "Cut": {
+            "0": "image"
+          }
+        }
+      }
+    },
+    "out_s": {
+      "type": "float",
+      "targets": [
+        [
+          "AudioCut",
+          "duration"
+        ]
+      ],
+      "if_missing": {
+        "drop": [
+          "AudioCut"
+        ],
+        "bypass": {
+          "AudioCut": {
+            "0": "audio"
+          }
+        }
+      }
     }
   },
   "outputs": {

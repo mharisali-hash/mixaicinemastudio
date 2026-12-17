@@ -58,3 +58,77 @@ def test_create_video_with_h3(client, monkeypatch):
     assert mc.hidden(mc.MODELS["minimax_h3"]) and not mc.hidden(mc.MODELS["ltx23_hq"])
     assert client.post("/api/videos/generate", json={"prompt": "x", "model": "minimax_h3"}).status_code == 422
     assert "minimax_h3" not in [m["id"] for m in client.get("/api/models?type=video").json()]
+
+
+# ------------------------------------------------------------------ H3 as the default engine (owner, 17 Dec)
+
+@pytest.fixture
+def h3_engine(monkeypatch):
+    monkeypatch.setattr(get_settings(), "video_engine", "h3")
+    monkeypatch.setattr(get_settings(), "film_lipsync_engine", "h3")
+
+
+def test_default_follows_the_engine(h3_engine, monkeypatch):
+    assert mc.default_for("video").id == "minimax_h3" and mc.video_engine() == "h3"
+    assert mc.h3_fits(15) and not mc.h3_fits(16)
+    monkeypatch.setattr(get_settings(), "video_allow_noncommercial", False)
+    # H3 switched off: everything falls back to LTX and Wan S2V by itself
+    assert mc.default_for("video").id == "ltx23_distilled" and mc.lipsync_engine("h3") == "wan_s2v"
+
+
+def test_takes_and_lipsync_go_to_h3(h3_engine, tmp_path):
+    lk = Lookup(tmp_path)
+    p = plan_generation("take", "she turns", {"first_frame_id": "s", "duration_s": 4, "aspect_ratio": "9:16"}, 1, lk)
+    # 97 frames asked for; H3 renders 107 and the graph cuts back to 97, picture and sound
+    assert p.template == "minimax_h3" and p.inputs["num_frames"] == 107 and p.inputs["out_frames"] == 97
+    g, _ = build(p.template, {**p.inputs, "first_image": "a.png"})
+    assert node(g, "Save")["images"] == [find_node(g, "Cut"), 0] and node(g, "Cut")["length"] == 97
+
+    p = plan_generation("take", "he speaks", {"first_frame_id": "s", "speech_audio": "/v.wav", "num_frames": 145,
+                                              "audio_start_s": 2.5}, 1, lk)
+    assert p.template == "minimax_h3" and set(p.images) == {"first_image", "speech_audio"}
+    assert (p.inputs["audio_start_s"], p.inputs["audio_s"], p.inputs["out_frames"]) == (2.5, round(145 / 24, 4), 145)
+    g, _ = build(p.template, {**p.inputs, "first_image": "a.png", "speech_audio": "v.wav"})
+    assert node(g, "Guider")["conditioning"] == [find_node(g, "AudioGuide"), 0]
+    assert node(g, "SpeechTrim")["start_index"] == 2.5
+
+    # a film that chose Wan S2V keeps it
+    p = plan_generation("take", "he speaks", {"first_frame_id": "s", "speech_audio": "/v.wav", "duration_s": 5,
+                                              "lipsync_engine": "wan_s2v"}, 1, lk)
+    assert p.template == "wan22_s2v"
+
+
+def test_create_video_defaults_and_audio(client, h3_engine, tmp_path):
+    from tests.test_audio import tone
+
+    a = upload(client, "a.png", png_bytes(), "image/png").json()
+    r = client.post("/api/videos/generate", json={"prompt": "waves", "duration_s": 5}).json()
+    assert r["model_resolved"] == "minimax_h3"
+    # past 15 s the default is an LTX long take, as before
+    assert client.post("/api/videos/generate", json={"prompt": "waves", "duration_s": 30}).json()["model_resolved"] \
+        == "ltx23_distilled"
+    assert next(m for m in client.get("/api/models?type=video").json() if m["default"])["id"] == "minimax_h3"
+
+    voice = upload(client, "v.wav", tone(tmp_path / "v.wav", 3.0), "audio/wav").json()
+    r = client.post("/api/videos/generate", json={"prompt": "he talks", "image_id": a["id"], "audio_id": voice["id"],
+                                                  "duration_s": 10})
+    assert r.status_code == 202, r.text
+    with SessionLocal() as db:
+        g = db.get(Generation, r.json()["generation_id"])
+        assert g.params["speech_audio"].endswith(".wav") and g.params["lipsync_engine"] == "h3"
+        assert g.params["duration_s"] == pytest.approx(3.0, abs=0.1)
+    bad = client.post("/api/videos/generate", json={"prompt": "x", "model": "ltx23_distilled", "audio_id": voice["id"]})
+    assert bad.status_code == 422 and "MiniMax H3" in bad.json()["detail"]
+
+
+def test_a_13_second_shot_is_one_h3_take(h3_engine, tmp_path):
+    from app import shot_speech
+
+    p = plan_generation("take", "a long walk", {"first_frame_id": "s", "duration_s": 13}, 1, Lookup(tmp_path))
+    assert p.template == "minimax_h3" and p.inputs["out_frames"] == 313  # LTX would have stopped at 257
+    params = {}
+    shot_speech.timing(params, 13.0, allow_long=True)
+    assert "longtake" not in params and params["num_frames"] == 313
+    params = {"lipsync_engine": "ltx"}
+    shot_speech.timing(params, 13.0, allow_long=True)
+    assert params["longtake"] is True  # LTX still needs its long take

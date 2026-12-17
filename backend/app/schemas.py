@@ -1077,6 +1077,8 @@ class VideoGenerateIn(BaseModel):
     image_id: str | None = Field(None, description="Start frame: a Library image or generation id")
     # first+last frame (LTX "flf")
     end_image_id: str | None = Field(None, description="Last frame; needs image_id")
+    audio_id: str | None = Field(None, description="MiniMax H3 only: a Library speech, song or upload the "
+                                                   "clip is lip-synced to; the clip runs as long as it, up to 15 s")
     seed: int | None = Field(None, ge=0, le=2**31 - 1, description=_SEED)
     smooth_motion: bool = Field(False, description="Interpolate to a higher frame rate after rendering")
     negative: str | None = Field(None, max_length=PROMPT_MAX)
@@ -1690,7 +1692,7 @@ class TestClipIn(BaseModel):
     # hq: 720p instead of 480p; full: Wan S2V's 20-step path (slow, cleaner hands and teeth)
     quality: Literal["standard", "hq"] = "standard"
     finish: Literal["fast", "full"] | None = None
-    lipsync_engine: Literal["ltx", "wan_s2v"] | None = None
+    lipsync_engine: Literal["ltx", "wan_s2v", "h3"] | None = None
 
 
 class TestClipOut(BaseModel):

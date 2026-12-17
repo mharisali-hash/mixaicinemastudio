@@ -17,6 +17,9 @@ os.environ.update(
         "ADMIN_PASSWORD": "pw-test-123",
         "ADMIN_NAME": "Tester",
         "GEN_DRIVER": "mock",
+        # the suite was written against LTX / Wan S2V; test_minimax_h3 switches H3 on where it checks it
+        "VIDEO_ENGINE": "ltx",
+        "FILM_LIPSYNC_ENGINE": "wan_s2v",
         "COMFY_URLS": "",
         "COMFY_IMAGE_URLS": "",
         "COMFY_VIDEO_URLS": "",

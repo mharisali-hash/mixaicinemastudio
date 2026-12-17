@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app import aerab, longtake, native_audio, voice_gallery
 from app import audio_analysis as aa
 from app import audio_edit as ae
+from app import models_catalog as mc
 from app import library as lib
 from app import voices as vc
 from app.config import get_settings
@@ -353,14 +354,17 @@ def timing(params: dict, dur: float, *, allow_long: bool) -> None:
     """num_frames (and the long-take plan) for the stretched duration. A lip-synced long take always
     continues from the previous chunk's frames: the i2v fallback has no way to carry the audio over."""
     params.update(duration_s=dur, fps=params.get("fps") or FPS, num_frames=frames_for(dur, FPS))
-    if allow_long and longtake.is_long(dur):
+    engine = mc.lipsync_engine(params.get("lipsync_engine") or get_settings().film_lipsync_engine)
+    one_go = engine == "h3" and mc.h3_fits(dur)  # H3 lip-syncs up to 15 s in one clip
+    if allow_long and longtake.is_long(dur) and not one_go:
         overlap = longtake.context_frames("extend")
         params.update(longtake=True, continuity="extend", context_frames=overlap,
                       chunks=longtake.plan_chunks(dur, overlap=overlap), assembly={"status": "pending"})
     else:
         for k in LONGTAKE_KEYS:
             params.pop(k, None)
-        params["num_frames"] = min(params["num_frames"], longtake.SINGLE_MAX_FRAMES)
+        if not one_go:
+            params["num_frames"] = min(params["num_frames"], longtake.SINGLE_MAX_FRAMES)
 
 
 # ---------------------------------------------------------------- inside the take's job

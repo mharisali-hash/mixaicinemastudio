@@ -416,7 +416,9 @@ def prepare_shot_generation(db: Session, shot: Shot, kind: str, prompt: str, par
             last_frame_id=end.id if end else None,
             duration_s=duration,
             fps=FPS,
-            num_frames=min(frames_for(duration, FPS), MAX_TAKE_FRAMES),
+            # H3 makes up to 15 s in one go; LTX stops at one 257-frame pass
+            num_frames=frames_for(duration, FPS) if models_catalog.h3_fits(duration)
+            else min(frames_for(duration, FPS), MAX_TAKE_FRAMES),
         )
         params.setdefault("width", w)
         params.setdefault("height", h)
@@ -424,12 +426,13 @@ def prepare_shot_generation(db: Session, shot: Shot, kind: str, prompt: str, par
 
         if not 1 <= duration <= get_settings().longtake_max_s:
             raise HTTPException(422, f"duration_s must be between 1 and {get_settings().longtake_max_s:g} seconds")
-        if longtake.is_long(duration):
+        long = longtake.is_long(duration) and not models_catalog.h3_fits(duration)
+        if long:
             longtake.init_params(params)
         else:
             for k in ("longtake", "chunks", "assembly", "continuity", "context_frames", "longtake_stats"):
                 params.pop(k, None)
-        models_catalog.apply_take_quality(params, project.settings, long_take=longtake.is_long(duration))
+        models_catalog.apply_take_quality(params, project.settings, long_take=long)
         from app import shot_speech
 
         # the shot's lines in its characters' voices (contract v26); the worker speaks them before the take

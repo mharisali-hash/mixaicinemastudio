@@ -88,6 +88,7 @@ export function capabilityLabels(m: ModelInfo): { icon: CapabilityIcon; text: st
   if (m.type === 'video' && has(m, 't2v') && !has(m, 'i2v')) out.push({ icon: 'type', text: 'Text only' })
   if (has(m, 'i2v')) out.push({ icon: 'image', text: 'Start image' })
   if (has(m, 'flf')) out.push({ icon: 'frames', text: 'First & last frame' })
+  if (has(m, 'audio_in')) out.push({ icon: 'vocals', text: 'Follows your audio' })
   if (m.max_refs) out.push({ icon: 'refs', text: m.max_refs === 1 ? '1 reference' : `Up to ${m.max_refs} refs` })
   if (has(m, 'longtake')) out.push({ icon: 'long', text: 'Long takes' })
   if (has(m, 'multi_angle')) out.push({ icon: 'angles', text: 'Multi-angle' })

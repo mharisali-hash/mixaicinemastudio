@@ -11,6 +11,7 @@ const OPTIONS: { value: RenderQuality; title: string; hint: string }[] = [
 ]
 
 const LIPSYNC: { value: LipsyncEngine; title: string; hint: string }[] = [
+  { value: 'h3', title: 'MiniMax H3', hint: 'Best picture and lip sync. Much slower: several minutes a shot.' },
   { value: 'ltx', title: 'LTX-2.3', hint: 'Sharpest picture, natural skin and teeth. Best for close-ups.' },
   { value: 'wan_s2v', title: 'Wan S2V', hint: 'The mouth always follows the voice. Softer picture, slower.' },
 ]

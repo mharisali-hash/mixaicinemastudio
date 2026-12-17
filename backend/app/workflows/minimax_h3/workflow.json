@@ -174,7 +174,7 @@
     0
    ],
    "conditioning": [
-    "10",
+    "21",
     0
    ]
   }
@@ -246,11 +246,11 @@
   },
   "inputs": {
    "images": [
-    "16",
+    "22",
     0
    ],
    "audio": [
-    "17",
+    "23",
     0
    ],
    "frame_rate": 24.0,
@@ -263,6 +263,90 @@
    "crf": 19,
    "save_metadata": false,
    "trim_to_audio": false
+  }
+ },
+ "19": {
+  "class_type": "LoadAudio",
+  "_meta": {
+   "title": "SpeechAudio"
+  },
+  "inputs": {
+   "audio": "example.flac"
+  }
+ },
+ "20": {
+  "class_type": "TrimAudioDuration",
+  "_meta": {
+   "title": "SpeechTrim"
+  },
+  "inputs": {
+   "audio": [
+    "19",
+    0
+   ],
+   "start_index": 0.0,
+   "duration": 15.0
+  }
+ },
+ "21": {
+  "class_type": "MiniMaxH3AddGuide",
+  "_meta": {
+   "title": "AudioGuide"
+  },
+  "inputs": {
+   "positive": [
+    "10",
+    0
+   ],
+   "latent": [
+    "10",
+    1
+   ],
+   "vae": [
+    "4",
+    0
+   ],
+   "audio_vae": [
+    "5",
+    0
+   ],
+   "image": [
+    "7",
+    0
+   ],
+   "audio": [
+    "20",
+    0
+   ],
+   "frame_idx": 0
+  }
+ },
+ "22": {
+  "class_type": "ImageFromBatch",
+  "_meta": {
+   "title": "Cut"
+  },
+  "inputs": {
+   "image": [
+    "16",
+    0
+   ],
+   "batch_index": 0,
+   "length": 124
+  }
+ },
+ "23": {
+  "class_type": "TrimAudioDuration",
+  "_meta": {
+   "title": "AudioCut"
+  },
+  "inputs": {
+   "audio": [
+    "17",
+    0
+   ],
+   "start_index": 0.0,
+   "duration": 5.0
   }
  }
 }

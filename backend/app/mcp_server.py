@@ -359,10 +359,14 @@ def generate_video(
     image_id: Annotated[str | None, Field(description="Start frame: a finished image's media_id or "
                                                       "generation_id")] = None,
     end_image_id: Annotated[str | None, Field(description="Last frame; needs image_id")] = None,
+    audio_id: Annotated[str | None, Field(description="MiniMax H3: a speech or song (media_id or generation_id) "
+                                                      "to lip-sync to; the clip runs as long as it, up to 15 s")]
+    = None,
     quality: Annotated[Literal["standard", "hq"] | None, Field(description="hq is slower")] = None,
     model: Annotated[Literal["ltx23_distilled", "ltx23_hq", "wan22_t2v", "minimax_h3"] | None,
-                     Field(description="Empty: LTX-2.3. minimax_h3 (MiniMax H3) is the best quality with sound, "
-                                       "up to 15 s and several minutes a clip; wan22_t2v is text only, 5 s, silent")] = None,
+                     Field(description="Empty: the server's default (MiniMax H3 up to 15 s while testing, else "
+                                       "LTX-2.3). minimax_h3 is the best quality with sound, up to 15 s and several "
+                                       "minutes a clip; wan22_t2v is text only, 5 s, silent")] = None,
     seed: Annotated[int | None, Field(ge=0, le=2**31 - 1)] = None,
     part_of: Annotated[str | None, Field(max_length=80, description=PART_OF)] = None,
 ) -> dict:
@@ -370,7 +374,7 @@ def generate_video(
     with acting(ctx, "generate") as (db, cur):
         out = videos.generate_video(VideoGenerateIn(prompt=prompt, duration_s=duration_s, aspect=aspect,
                                                     image_id=image_id, end_image_id=end_image_id, quality=quality,
-                                                    model=model, seed=seed, part_of=part_of), db=db, cur=cur)
+                                                    model=model, audio_id=audio_id, seed=seed, part_of=part_of), db=db, cur=cur)
         return {"items": [_item(out)], "jobs": [_job(out.job)] if out.job else [], "model": out.model_resolved}
 
 
@@ -665,9 +669,10 @@ def create_project_from_idea(
                     "set, else standard")] = None,
     upscale: Annotated[quick.UpscaleIn | None, Field(
         description="Upscale the finished film, e.g. {\"engine\": \"best\", \"target\": \"1080p\"}")] = None,
-    lipsync_engine: Annotated[Literal["ltx", "wan_s2v"] | None, Field(
-        description="What lip-syncs the speaking shots: ltx (sharpest picture) or wan_s2v (the mouth always "
-                    "follows the voice, softer picture); empty is the server default")] = None,
+    lipsync_engine: Annotated[Literal["ltx", "wan_s2v", "h3"] | None, Field(
+        description="What lip-syncs the speaking shots: h3 (MiniMax H3, best, slowest), ltx (sharp picture) or "
+                    "wan_s2v (the mouth always follows the voice, softer picture); empty is the server default")]
+    = None,
 ) -> dict:
     """Quick Create: the autopilot writes, casts, storyboards and renders a whole film. Takes a long time;
     poll the job, or read mixai://projects/{project_id}. For a feature: language, an existing cast, scenes x

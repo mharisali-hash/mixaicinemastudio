@@ -122,11 +122,18 @@ def clip_request(db, ps: PoetryShort, sc: dict, k: int, keyframe: Generation) ->
     st = svc.settings_of(ps)
     seconds = clip_seconds(ps, k)
     long = longtake.is_long(seconds)
-    # High quality is one pass only; a longer scene renders in Standard
-    m = mc.get("ltx23_hq" if st["quality"] == "final" and not long else "ltx23_distilled", "video")
-    w, h = (HQ_SIZES if m.id == "ltx23_hq" else VIDEO_SIZES)[st["aspect"]]
+    if mc.h3_fits(seconds):
+        # VIDEO_ENGINE=h3: H3 renders a few frames over and the graph cuts back to the montage's exact count
+        m, long = mc.get("minimax_h3", "video"), False
+        w, h = mc.H3_SIZES[st["aspect"]]
+        frames = mc.frames_for(seconds, longtake.FPS)
+    else:
+        # High quality is one pass only; a longer scene renders in Standard
+        m = mc.get("ltx23_hq" if st["quality"] == "final" and not long else "ltx23_distilled", "video")
+        w, h = (HQ_SIZES if m.id == "ltx23_hq" else VIDEO_SIZES)[st["aspect"]]
+        frames = mc.video_frames(m, seconds, longtake.FPS)
     params = {"model": m.id, "aspect_ratio": st["aspect"], "duration_s": seconds, "fps": longtake.FPS,
-              "num_frames": mc.video_frames(m, seconds, longtake.FPS), "width": w, "height": h,
+              "num_frames": frames, "width": w, "height": h,
               "first_frame_id": keyframe.id, "smooth_motion": False, "negative": NEGATIVE,
               "user_prompt": sc["motion_prompt"], "poetry": ps.id, "scene": sc["id"],
               "created_by": {"user_id": ps.created_by, "flow": "poetry_short"}}

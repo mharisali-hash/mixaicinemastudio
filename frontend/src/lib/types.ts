@@ -323,7 +323,7 @@ export interface ProjectSettings {
   edit_model?: string | null
   video_quality?: 'standard' | 'hq' | null
   smooth_motion?: boolean | null
-  lipsync_engine?: 'ltx' | 'wan_s2v' | null
+  lipsync_engine?: 'ltx' | 'wan_s2v' | 'h3' | null
   [key: string]: unknown
 }
 
@@ -1461,6 +1461,8 @@ export type ModelGroup = 'fast' | 'photo' | 'text' | 'anime' | 'experimental'
 export type LicenceKind = 'commercial' | 'conditional' | 'noncommercial'
 export type ModelCapability =
   | 't2i' | 'edit' | 'refs' | 't2v' | 'i2v' | 'flf' | 'audio' | 'longtake' | 'text_render' | 'multi_angle' | 'i2i'
+  // a video model that lip-syncs to a sound file (MiniMax H3)
+  | 'audio_in'
   // contract v14 (audio models)
   | 'song' | 'music' | 'sfx' | 'lyrics' | 'vocals' | 'instrumental' | 'timbre_ref' | 'long'
   // contract v40
@@ -1513,6 +1515,8 @@ export interface VideoGenerateRequest extends MagicFields {
   aspect?: VideoAspect
   image_id?: string
   end_image_id?: string
+  // MiniMax H3: lip-sync to this Library audio; the clip runs as long as it, up to 15 s
+  audio_id?: string
   seed?: number
   smooth_motion?: boolean
   brand_kit_id?: string
