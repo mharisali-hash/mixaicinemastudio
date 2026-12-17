@@ -70,6 +70,13 @@ def comfy_python(root: Path) -> str:
     for cand in (os.environ.get("COMFY_VENV", ""), str(root / "venv"), str(root / ".venv")):
         if cand and Path(cand, "bin", "python").exists():
             return str(Path(cand, "bin", "python"))
+    # the service's own interpreter: ExecStart={ path=/x/venv/bin/python ; argv[]=... }
+    start = subprocess.run(["systemctl", "show", "-p", "ExecStart", "--value", "comfyui.service"],
+                           capture_output=True, text=True).stdout
+    for word in start.replace(";", " ").split():
+        word = word.removeprefix("path=")
+        if "python" in Path(word).name and Path(word).exists():
+            return word
     return sys.executable
 
 
@@ -210,6 +217,9 @@ def vram_used() -> list[int]:
 def time_run(args: list[str]) -> int:
     if not args:
         sys.exit("usage: time <workflow_api.json> [comfy_url]")
+    if not Path(args[0]).is_file():
+        sys.exit(f"{args[0]} isn't here yet. In ComfyUI: load the H3 template, then Workflow > Export (API), and save "
+                 f"the file in {Path.cwd()}")
     graph = json.loads(Path(args[0]).read_text())
     url = (args[1] if len(args) > 1 else comfy_urls()[0]).rstrip("/")
     peak = vram_used()
