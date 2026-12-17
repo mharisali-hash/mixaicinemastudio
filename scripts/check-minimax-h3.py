@@ -11,6 +11,8 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-minimax-h3.py time t2v --mp 1.0     # the same at ~768p
     python3 scripts/check-minimax-h3.py time t2v --steps 20   # full quality, no turbo LoRA
     python3 scripts/check-minimax-h3.py time i2v --first a.png --last b.png   # start + end picture
+    python3 scripts/check-minimax-h3.py time lipsync --first face.png --audio voice.wav        # audio pinned at 0 s
+    python3 scripts/check-minimax-h3.py time lipsync --first face.png --audio voice.wav --ref  # reference model
 
 `time` builds the official ComfyUI benchmark workflow (scripts/h3_trial_graph.json, from Comfy-Org/workflow_templates)
 with the files that are installed, queues it, and reports wall time, peak VRAM and the output file. Paste it back.
@@ -283,12 +285,90 @@ def trial_graph(url: str, args: list[str]) -> dict:
     return g
 
 
+LIPSYNC_PROMPT = ("Realistic close shot. The person in the picture talks straight to the camera, saying exactly "
+                  "the words of the given speech, lips moving in sync with it, natural blinking and small head "
+                  "movements. Keep the face, hair and clothes exactly as in the picture. Audio: only the given "
+                  "speech, no music, no other voices. No text, subtitles or watermarks.")
+
+
+def audio_seconds(path: str) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                         capture_output=True, text=True)
+    try:
+        return float(out.stdout.strip())
+    except ValueError:
+        sys.exit(f"ffprobe can't read {path}: {out.stderr.strip()[:300]}")
+
+
+def picture_aspect(path: str) -> str:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                          "-of", "csv=p=0", path], capture_output=True, text=True).stdout.strip()
+    try:
+        w, h = (int(x) for x in out.split(",")[:2])
+    except ValueError:
+        return "16:9"
+    shapes = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0, "4:3": 4 / 3, "3:4": 3 / 4}
+    return min(shapes, key=lambda k: abs(shapes[k] - w / h))
+
+
+def lipsync_graph(url: str, args: list[str]) -> dict:
+    """guide: the start/end model with the picture as first frame and the audio pinned from frame 0
+    (MiniMaxH3AddGuide). --ref: the reference model, picture and audio as <Picture 1> / <Audio 1>, plus the same
+    guide. Both follow Comfy-Org's i2v / multiframe_reference templates."""
+    pic, wav = opt(args, "--first"), opt(args, "--audio")
+    if not pic or not wav or not Path(pic).is_file() or not Path(wav).is_file():
+        sys.exit("lipsync needs --first picture.png and --audio speech.wav (both files in this folder)")
+    secs = float(opt(args, "--seconds", 0) or min(audio_seconds(wav), 15.0))
+    args = [a for a in args if a not in ("--first", pic)] + ["--seconds", str(secs), "--mp", opt(args, "--mp", "1.0")]
+    g = trial_graph(url, args)
+    g["115"]["inputs"]["aspect_ratio"] = choose(installed(url, "ResolutionSelector", "aspect_ratio"),
+                                                opt(args, "--aspect") or picture_aspect(pic), "16:9")
+    g["990"] = {"class_type": "LoadImage", "inputs": {"image": upload(url, pic)}}
+    g["991"] = {"class_type": "LoadAudio", "inputs": {"audio": upload(url, wav)}}
+    i2v = g["140:131"]["inputs"]
+    i2v["prompt"] = opt(args, "--prompt", LIPSYNC_PROMPT)
+    if "--ref" in args:
+        names = installed(url, "UNETLoader", "unet_name")
+        g["140:127"]["inputs"]["unet_name"] = choose(names, "ref2va_pruned_int8", "ref2va_pruned_fp8", "ref2va")
+        if "140:134" in g:
+            g["140:134"]["inputs"]["lora_name"] = choose(installed(url, "LoraLoaderModelOnly", "lora_name"),
+                                                         "ref2v_turbo")
+        g["140:131"] = {"class_type": "MiniMaxH3ReferenceToVideo", "inputs": {
+            "clip": i2v["clip"], "vae": i2v["vae"], "audio_vae": ["140:120", 0],
+            "ref_images.ref_image_0": ["990", 0], "ref_audios.ref_audio_0": ["991", 0],
+            "prompt": "The video starts from <Picture 1>; the person speaks the words of <Audio 1> in that voice. "
+                      + i2v["prompt"],
+            "width": i2v["width"], "height": i2v["height"], "length": i2v["length"], "ref_image_size": "match"}}
+    else:
+        i2v["first_frame"] = ["990", 0]
+    g["992"] = {"class_type": "MiniMaxH3AddGuide", "inputs": {
+        "positive": ["140:131", 0], "latent": ["140:131", 1], "vae": ["140:119", 0], "audio_vae": ["140:120", 0],
+        "image": ["990", 0], "audio": ["991", 0], "frame_idx": 0}}
+    g["140:126"]["inputs"]["conditioning"] = ["992", 0]
+    g["92"]["inputs"]["filename_prefix"] = "mixai-trial/H3_lipsync_ref" if "--ref" in args else \
+        "mixai-trial/H3_lipsync"
+    return g
+
+
+def with_own_audio(video: Path, wav: str) -> None:
+    """A copy with the speech file laid over the picture, so the lips can be judged even if H3 changed the sound."""
+    out = video.with_name(video.stem + "_your_audio.mp4")
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", wav, "-map", "0:v", "-map", "1:a",
+                        "-c:v", "copy", "-c:a", "aac", "-shortest", str(out)], capture_output=True, text=True)
+    print(f"With your audio: {out}" if r.returncode == 0 else f"Couldn't add your audio: {r.stderr[:300]}")
+
+
 def time_run(args: list[str]) -> int:
     if not args:
-        sys.exit("usage: time t2v|i2v [--first img] [--last img] [--steps 4|8|20] [--mp 0.4] [--seconds 5] "
+        sys.exit("usage: time t2v|i2v|lipsync [--first img] [--audio speech.wav] [--ref] [--last img] [--steps 4|8|20] [--mp 0.4] [--seconds 5] "
                  "[--url http://127.0.0.1:8188]  or  time <workflow_api.json>")
     url = opt(args, "--url", comfy_urls()[0]).rstrip("/")
-    if args[0] in ("t2v", "i2v"):
+    if args[0] == "lipsync":
+        graph = lipsync_graph(url, args)
+        print(f"Trial: lipsync ({'reference model' if '--ref' in args else 'audio guide'}), "
+              f"{graph['140:133']['inputs']['value']:.1f} s at {graph['115']['inputs']['megapixels']} MP; "
+              f"{graph['140:127']['inputs']['unet_name']}")
+    elif args[0] in ("t2v", "i2v"):
         if args[0] == "i2v" and not opt(args, "--first"):
             sys.exit("i2v needs --first picture.png (and --last for a start + end clip)")
         graph = trial_graph(url, args)
@@ -338,6 +418,9 @@ def time_run(args: list[str]) -> int:
             for it in items if isinstance(items, list) else []:
                 if isinstance(it, dict) and it.get("filename"):
                     print(f"Output ({kind}): {it.get('subfolder', '')}/{it['filename']}")
+                    if args[0] == "lipsync" and it["filename"].endswith(".mp4"):
+                        with_own_audio(comfy_root() / "output" / it.get("subfolder", "") / it["filename"],
+                                       opt(args, "--audio"))
     return 0 if status.get("status_str") == "success" else 1
 
 
