@@ -3,6 +3,8 @@ import { Film, Play } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusPill } from '@/components/studio/status-pill'
 import { useQuickRecent } from '@/hooks/useQuick'
+import { useDeleteProject } from '@/hooks/useProjects'
+import { CardDelete } from '@/components/generate/CardDelete'
 import { formatDuration } from '@/lib/duration'
 import { quickStatus } from '@/lib/quick'
 import type { QuickRecent as Item } from '@/lib/types'
@@ -11,6 +13,7 @@ import { cn } from '@/lib/utils'
 /** Under the prompt bar. Quiet when there's nothing yet, or when the server doesn't know the route. */
 export function RecentQuick({ className }: { className?: string }) {
   const recent = useQuickRecent()
+  const remove = useDeleteProject()
   if (recent.isError || (recent.isSuccess && !recent.data.length)) return null
   return (
     <section aria-labelledby="recent-quick-title" className={cn('flex flex-col gap-2', className)}>
@@ -26,8 +29,15 @@ export function RecentQuick({ className }: { className?: string }) {
       ) : (
         <ul className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2">
           {recent.data.map((item) => (
-            <li key={item.project.id} className="w-48 shrink-0 snap-start">
+            <li key={item.project.id} className="relative w-48 shrink-0 snap-start">
               <RecentCard item={item} />
+              <CardDelete
+                look="overlay"
+                className="absolute right-1.5 top-1.5 hover:text-studio-danger"
+                name={item.project.title || 'Untitled video'}
+                description="The video and everything made for it are deleted. This can't be undone."
+                onDelete={() => remove.mutateAsync(item.project.id)}
+              />
             </li>
           ))}
         </ul>

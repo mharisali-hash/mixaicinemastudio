@@ -144,7 +144,9 @@ def test_generate_errors_are_readable(client, db, monkeypatch):
         return r.json()["detail"]
 
     assert "not songs" in detail(kind="song", model="sa3_small_sfx")
-    assert "up to 120 s" in detail(kind="music", model="sa3_small_music", duration_s=200)
+    # Small Music stops at 2 minutes: a longer track moves to Medium instead of being refused
+    assert gen(client, kind="music", model="sa3_small_music", duration_s=200).json()["model_resolved"] == "sa3_medium"
+    assert "up to 120 s" in detail(kind="sfx", model="sa3_small_sfx", duration_s=200)
     assert detail(kind="song", model="minimax_music3") == "MiniMax-Music3 isn't available on this server."
     assert "choose one of: ace15_turbo, yue2, sa3_small_music" in detail(kind="song", model="zimage_turbo")
     assert detail(kind="song", prompt="   ") == "A prompt is required"
@@ -153,6 +155,9 @@ def test_generate_errors_are_readable(client, db, monkeypatch):
 
     # Medium takes long pieces the small model can't
     assert gen(client, kind="music", model="sa3_medium", duration_s=300).status_code == 202
+    # ten minutes, made in sections; no further
+    assert gen(client, kind="music", duration_s=600, loudness="sleep").json()["items"][0]["params"]["loudness"] == "sleep"
+    assert gen(client, kind="music", duration_s=601).status_code == 422
 
     # a timbre reference: ACE-Step only, and it has to be audio
     pic = client.post("/api/images/generate", json={"prompt": "a lighthouse"}).json()["items"][0]

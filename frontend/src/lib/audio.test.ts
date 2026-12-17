@@ -75,13 +75,13 @@ describe('audio payload', () => {
 
 describe('audio limits', () => {
   it('caps the length at the model, and SFX at 30 s whatever the model says', () => {
-    expect(maxAudioDuration('music', small)).toBe(120)
-    expect(maxAudioDuration('music', medium)).toBe(380)
+    // music goes to 10 minutes on any music model: past 2 the server moves it to Medium, past 6 it is made in parts
+    expect(maxAudioDuration('music', small)).toBe(600)
+    expect(maxAudioDuration('music', medium)).toBe(600)
     expect(maxAudioDuration('sfx', sfx)).toBe(30)
-    expect(clampAudioDuration(360, 'music', small)).toBe(120)
+    expect(clampAudioDuration(900, 'music', small)).toBe(600)
     expect(clampAudioDuration(0, 'sfx', sfx)).toBe(1)
-    expect(audioDurationPresets('music', small).map((p) => p.label)).toEqual(['10 s', '30 s', '1 min', '2 min'])
-    expect(audioDurationPresets('music', medium).map((p) => p.label)).toEqual(['10 s', '30 s', '1 min', '2 min', '3 min', '6 min'])
+    expect(audioDurationPresets('music', small).map((p) => p.label)).toEqual(['10 s', '30 s', '1 min', '2 min', '3 min', '6 min', '8 min', '10 min'])
     expect(audioDurationPresets('song', { ...ace, max_duration_s: 150 }).map((p) => p.label)).toEqual(['30 s', '1 min', '2 min', '2 min 30 s'])
   })
 

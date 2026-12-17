@@ -2,7 +2,8 @@ import { Link } from 'react-router'
 import { Feather } from 'lucide-react'
 import { EmptyState, ErrorState } from '@/components/studio/states'
 import { Skeleton } from '@/components/ui/skeleton'
-import { usePoetryList } from '@/hooks/usePoetry'
+import { useDeletePoetry, usePoetryList } from '@/hooks/usePoetry'
+import { CardDelete } from '@/components/generate/CardDelete'
 import { clock } from '@/lib/poetry'
 import { NewShortForm } from './NewShortForm'
 
@@ -10,6 +11,7 @@ const STATUS: Record<string, string> = { running: 'Working', review: 'Needs your
 
 export function PoetryListPage() {
   const list = usePoetryList()
+  const remove = useDeletePoetry()
   return (
     <main data-f6-region tabIndex={-1} aria-labelledby="poetry-h" className="relative h-full overflow-y-auto focus-visible:outline-none">
       <div className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-6 md:px-8 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -33,10 +35,10 @@ export function PoetryListPage() {
           )}
           <ul className="flex flex-col gap-2">
             {list.data?.map((s) => (
-              <li key={s.id}>
+              <li key={s.id} className="flex items-center gap-1">
                 <Link
                   to={`/video/poetry/${s.id}`}
-                  className="flex items-center gap-3 rounded-[6px] border border-studio-border bg-studio-raised p-2 hover:border-studio-border-hover focus-visible:outline-2 focus-visible:outline-studio-accent"
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-[6px] border border-studio-border bg-studio-raised p-2 hover:border-studio-border-hover focus-visible:outline-2 focus-visible:outline-studio-accent"
                 >
                   <span className="flex aspect-[9/16] w-10 shrink-0 overflow-hidden rounded-[3px] bg-studio-panel">
                     {s.thumb_url && <img src={s.thumb_url} alt="" className="size-full object-cover" />}
@@ -50,6 +52,11 @@ export function PoetryListPage() {
                     </span>
                   </span>
                 </Link>
+                <CardDelete
+                  name={s.title || 'Untitled'}
+                  description="The Short is deleted. Its song and finished videos stay in your Library, where you can delete them too."
+                  onDelete={() => remove.mutateAsync(s.id)}
+                />
               </li>
             ))}
           </ul>

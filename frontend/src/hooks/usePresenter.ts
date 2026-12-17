@@ -40,3 +40,8 @@ export function usePresenterActions(id: string) {
     remove: useMutation({ mutationFn: () => presenterApi.remove(id), ...opts }),
   }
 }
+
+export function useDeletePresenter() {
+  const refresh = useRefresh()
+  return useMutation({ mutationFn: (id: string) => presenterApi.remove(id), onSuccess: refresh })
+}

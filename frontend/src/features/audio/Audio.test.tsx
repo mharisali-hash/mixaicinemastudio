@@ -289,8 +289,10 @@ describe('Audio Studio', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('textbox', { name: 'Describe the music' }))
     await user.paste('tense score, low strings')
-    // Small tops out at 2 min, so 6 min isn't offered yet
-    expect(within(await openChip(user, 'Length')).queryByRole('button', { name: '6 min' })).not.toBeInTheDocument()
+    // music goes to 10 minutes whatever model is picked; past 6 it says it's made in parts
+    const length = await openChip(user, 'Length')
+    await user.click(within(length).getByRole('button', { name: '10 min' }))
+    expect(within(length).getByText(/in parts that build on each other/)).toBeInTheDocument()
     await closeChip(user)
     await user.click(within(await openChip(user, 'Model')).getByRole('radio', { name: 'Stable Audio 3 Medium' }))
     await closeChip(user)

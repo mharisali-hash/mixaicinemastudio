@@ -3,17 +3,35 @@ import { Film, Wand2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusPill } from '@/components/studio/status-pill'
+import { CardDelete } from '@/components/generate/CardDelete'
 import { projectStatus } from '@/lib/status'
 import type { Project } from '@/lib/types'
 import { formatRuntime, plural, timeAgo } from '@/lib/utils'
 
 // `to` lets the grid send a quick video that's still being made to its progress screen
-export function ProjectCard({ project, to }: { project: Project; to?: string }) {
+export function ProjectCard({ project, to, onDelete }: { project: Project; to?: string; onDelete?: () => Promise<unknown> }) {
+  if (!onDelete) return <ProjectLink project={project} to={to} />
+  return (
+    <div className="relative">
+      <ProjectLink project={project} to={to} />
+      {/* beside the link, not inside it: a button in an <a> is invalid and opens the project */}
+      <CardDelete
+        look="overlay"
+        className="absolute right-2 top-2 hover:text-studio-danger"
+        name={project.title || 'Untitled project'}
+        description="Its script, pictures and finished videos are deleted with it. This can't be undone."
+        onDelete={onDelete}
+      />
+    </div>
+  )
+}
+
+function ProjectLink({ project, to }: { project: Project; to?: string }) {
   const { counts } = project
   return (
     <Link
       to={to ?? `/projects/${project.id}/script`}
-      className="group flex flex-col overflow-hidden rounded-[6px] border border-studio-border-strong bg-studio-panel shadow-card transition-colors duration-150 hover:border-studio-border-hover hover:bg-studio-panel-hover"
+      className="group flex h-full flex-col overflow-hidden rounded-[6px] border border-studio-border-strong bg-studio-panel shadow-card transition-colors duration-150 hover:border-studio-border-hover hover:bg-studio-panel-hover"
     >
       <div className="darkroom relative aspect-video overflow-hidden border-x-0 border-t-0">
         {project.thumbnail_url ? (

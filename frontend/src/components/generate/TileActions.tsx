@@ -1,4 +1,4 @@
-import { Brush, Clapperboard, Download, Heart, ImageUpscale, Layers, Maximize2, RefreshCw } from 'lucide-react'
+import { Brush, Clapperboard, Download, Heart, ImageUpscale, Layers, Maximize2, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import type { TileState } from '@/lib/images'
 import { downloadUrl, mediaAlt } from '@/lib/media'
 import { audioDownloadUrl } from '@/lib/audio-download'
@@ -87,6 +87,17 @@ export function TileActions({
         >
           <Download aria-hidden />
         </a>
+      )}
+      {audio && item.origin !== 'project' && state !== 'pending' && (
+        <button type="button" className={TILE_BTN} onClick={() => h.rename(item)} aria-label={`Rename ${name}`} title="Rename">
+          <Pencil aria-hidden />
+        </button>
+      )}
+      {/* videos have room in the row, and Delete is hard to find in the menu alone */}
+      {item.kind === 'video' && state !== 'pending' && (
+        <button type="button" className={cn(TILE_BTN, 'hover:text-studio-danger')} onClick={() => h.remove(item)} aria-label={`Delete ${name}`} title="Delete">
+          <Trash2 aria-hidden />
+        </button>
       )}
       <TileMenu item={item} state={state} handlers={h} fav={fav} triggerClassName={TILE_BTN} />
     </div>

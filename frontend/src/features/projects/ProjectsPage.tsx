@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { EmptyState, ErrorState } from '@/components/studio/states'
 import { useJobs } from '@/hooks/useJobs'
-import { useProjects } from '@/hooks/useProjects'
+import { useDeleteProject, useProjects } from '@/hooks/useProjects'
 import { TopBarActions } from '@/components/shell/TopBarActions'
 import { quickJobFor } from '@/lib/quick'
 import { isActiveJob } from '@/lib/status'
@@ -31,6 +31,7 @@ type SortKey = keyof typeof SORTS
 
 export function ProjectsPage() {
   const projects = useProjects()
+  const removeProject = useDeleteProject()
   const jobs = useJobs()
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('updated')
@@ -139,7 +140,7 @@ export function ProjectsPage() {
             {visible.map((p) => (
               <li key={p.id} className="flex">
                 <div className="flex w-full [&>a]:w-full">
-                  <ProjectCard project={p} to={linkFor(p)} />
+                  <ProjectCard project={p} to={linkFor(p)} onDelete={() => removeProject.mutateAsync(p.id)} />
                 </div>
               </li>
             ))}

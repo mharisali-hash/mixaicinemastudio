@@ -34,7 +34,7 @@ import { mediaAlt } from '@/lib/media'
 import { has } from '@/lib/models'
 import type { AudioGenerateRequest, AudioKind } from '@/lib/types'
 import { announce } from '@/stores/ui'
-import { AudioLengthChip, CategoryChip, LanguageChip, TakesChip, VocalChip } from './AudioChips'
+import { AudioLengthChip, CategoryChip, LevelChip, LanguageChip, TakesChip, VocalChip } from './AudioChips'
 import { LyricsEditor } from './LyricsEditor'
 
 const ADV_SELECT = 'h-8 w-full rounded-[6px] border border-studio-border-strong bg-studio-raised px-2 text-body'
@@ -176,6 +176,7 @@ export function AudioDock({ form, setForm, modelPicked, onRun, pending, error }:
           )}
           {kind === 'song' && <LanguageChip value={form.language} onChange={(v) => set('language', v)} />}
           {kind === 'music' && <CategoryChip value={form.category} onChange={(v) => set('category', v)} />}
+          {kind === 'music' && <LevelChip value={form.loudness} onChange={(v) => set('loudness', v)} />}
           <TakesChip kind={kind} value={form.count} onChange={(n) => set('count', n)} />
         </>
       }

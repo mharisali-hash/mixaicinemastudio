@@ -57,6 +57,12 @@ def generate_audio(body: AudioGenerateIn, db: Session = Depends(get_db), cur: Cu
 
     into = generate_into(db, cur.workspace_id, body.folder_id, "audio")
     m, chosen = rights.choose(db, body.model, "audio", prompt, kind=body.kind)
+    if (body.kind == "music" and m.max_duration_s is not None and body.duration_s > m.max_duration_s
+            and "long" not in m.capabilities):
+        # Small Music stops at 2 minutes: a longer track goes to Medium, which can also go past one run
+        longer = mc.MODELS.get("sa3_medium")
+        if longer is not None and not mc.hidden(longer) and not mc.known_unavailable(longer):
+            m, chosen = rights.choose(db, longer.id, "audio", prompt, kind=body.kind)
     mc.check_audio(m, body.kind, body.duration_s)
     ref = _timbre_ref(db, cur.workspace_id, body.timbre_ref_id, m) if body.timbre_ref_id else None
 
@@ -71,6 +77,8 @@ def generate_audio(body: AudioGenerateIn, db: Session = Depends(get_db), cur: Cu
             # the model sings with the nearest stock vocal; the worker changes it afterwards. Who-sings-what
             # markers ([verse: lead]) go to the model as plain [verse]
             params.update(vocal=sing["base"], sing_as=sing, **({"lyrics": sing["lyrics"]} if "lyrics" in sing else {}))
+    if body.kind == "music":
+        params["loudness"] = body.loudness
     for key in ("bpm", "category", "steps", "keyscale", "time_signature", "guidance", "think"):
         if getattr(body, key) is not None:
             params[key] = getattr(body, key)

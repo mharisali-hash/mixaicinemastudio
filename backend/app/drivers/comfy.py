@@ -844,6 +844,12 @@ class ComfyDriver:
             from app import speech
 
             return speech.synthesise(params, seed, out_path, progress_cb, lane=self.lane)
+        if params.get("kind") == "music":
+            # long pieces in sections, and every track finished to one loudness (app.music_long)
+            from app import music_long
+
+            seed = int(seed) if seed is not None else random.randint(0, 2**31 - 1)
+            return music_long.make(self._generate, prompt, params, seed, out_path, progress_cb)
         return self._generate(prompt, params, seed, out_path, progress_cb)
 
     def transcribe(self, path: Path, language: str | None, progress_cb: ProgressCallback) -> dict:

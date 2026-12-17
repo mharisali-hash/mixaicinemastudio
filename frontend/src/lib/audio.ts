@@ -109,6 +109,8 @@ const PRESETS: Record<AudioKind, { value: number; label: string }[]> = {
     { value: 120, label: '2 min' },
     { value: 180, label: '3 min' },
     { value: 360, label: '6 min' },
+    { value: 480, label: '8 min' },
+    { value: 600, label: '10 min' },
   ],
   sfx: [
     { value: 2, label: '2 s' },
@@ -122,8 +124,13 @@ const PRESETS: Record<AudioKind, { value: number; label: string }[]> = {
 // used until the catalog says otherwise; SFX stays short whatever the model allows
 const KIND_MAX: Record<AudioKind, number> = { song: 300, music: 120, sfx: 30 }
 const HARD_MAX = 380
+// music past one run is made in sections on the long model, whichever music model was picked
+export const LONG_MUSIC_MAX = 600
+export const SMALL_MUSIC_MAX = 120
+export const ONE_RUN_MUSIC = 360
 
 export function maxAudioDuration(kind: AudioKind, m: ModelInfo | undefined) {
+  if (kind === 'music') return LONG_MUSIC_MAX
   const cap = Math.floor(m?.max_duration_s ?? KIND_MAX[kind])
   return Math.max(1, Math.min(cap, kind === 'sfx' ? KIND_MAX.sfx : HARD_MAX))
 }
@@ -165,7 +172,15 @@ export interface AudioForm {
   think: boolean
   // music only
   category: AudioCategory | null
+  loudness: MusicLevel
 }
+
+export type MusicLevel = 'standard' | 'calm' | 'sleep'
+export const MUSIC_LEVELS: { value: MusicLevel; label: string }[] = [
+  { value: 'standard', label: 'Standard' },
+  { value: 'calm', label: 'Calm' },
+  { value: 'sleep', label: 'Sleep' },
+]
 
 const BASE: Omit<AudioForm, 'kind' | 'durationS'> = {
   prompt: '',
@@ -186,6 +201,7 @@ const BASE: Omit<AudioForm, 'kind' | 'durationS'> = {
   guidance: '',
   think: true,
   category: null,
+  loudness: 'standard',
 }
 
 export const DEFAULT_AUDIO_FORM: Record<AudioKind, AudioForm> = {
@@ -254,6 +270,7 @@ export function audioPayload(f: AudioForm, m: ModelInfo): AudioGenerateRequest {
     }
   }
   if (f.kind === 'music' && f.category) body.category = f.category
+  if (f.kind === 'music' && f.loudness !== 'standard') body.loudness = f.loudness
   const bpm = int(f.bpm)
   if (f.kind !== 'sfx' && bpm !== null && bpm >= BPM_MIN && bpm <= BPM_MAX) body.bpm = bpm
   const seed = int(f.seed)
@@ -314,6 +331,7 @@ export function audioFormFrom(kind: AudioKind, p: Record<string, unknown>): Audi
     language: str(p.language) ?? d.language,
     aerab: p.aerab !== false,
     category: category ?? null,
+    loudness: MUSIC_LEVELS.find((l) => l.value === p.loudness)?.value ?? d.loudness,
     bpm: bpm ? String(Math.round(bpm)) : '',
     ...(str(p.model) && p.model !== AUTO_ID ? { model: str(p.model) } : {}),
   }

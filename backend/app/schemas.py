@@ -1211,7 +1211,10 @@ class AudioGenerateIn(BaseModel):
     group_size: Literal[3, 5] = 3
     bpm: int | None = Field(None, ge=40, le=220)
     category: Literal["music", "instrument", "loop", "sfx", "oneshot"] | None = None
-    duration_s: float = Field(30.0, ge=1, le=380, description="Seconds")
+    duration_s: float = Field(30.0, ge=1, le=600, description="Seconds. Music past one model run (about 6 "
+                              "minutes) is made in sections joined with crossfades, up to 10 minutes")
+    # music: the level every track is finished to; standard -14 LUFS, calm -16, sleep -20; peaks at -1 dB
+    loudness: Literal["standard", "calm", "sleep"] = "standard"
     model: str | None = Field(None, max_length=60, description=_MODEL)
     count: int = Field(1, ge=1, le=4)
     seed: int | None = Field(None, ge=0, le=2**31 - 1, description=_SEED)

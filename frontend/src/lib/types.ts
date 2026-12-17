@@ -1540,6 +1540,8 @@ export interface AudioGenerateRequest {
   group_size?: 3 | 5
   bpm?: number
   category?: AudioCategory
+  // music: the finished level; standard is the default
+  loudness?: 'standard' | 'calm' | 'sleep'
   duration_s: number
   model?: string
   count?: number

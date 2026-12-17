@@ -300,8 +300,13 @@ def check_audio(m: Model, kind: str, duration_s: float) -> None:
     if kind not in m.capabilities:
         makes = " and ".join(AUDIO_KIND_LABELS[c] for c in m.capabilities if c in AUDIO_KIND_LABELS)
         raise HTTPException(422, f"{m.label} makes {makes}, not {AUDIO_KIND_LABELS.get(kind, kind)}")
-    if m.max_duration_s is not None and duration_s > m.max_duration_s + 1e-6:
-        raise HTTPException(422, f"{m.label} makes up to {m.max_duration_s:g} s; asked for {duration_s:g} s")
+    top = m.max_duration_s
+    if kind == "music" and "long" in m.capabilities:
+        from app.music_long import LONG_MAX_S
+
+        top = LONG_MAX_S  # past one run it is made in sections (app.music_long)
+    if top is not None and duration_s > top + 1e-6:
+        raise HTTPException(422, f"{m.label} makes up to {top:g} s; asked for {duration_s:g} s")
 
 
 def get(model_id: str | None, type_: str) -> Model:

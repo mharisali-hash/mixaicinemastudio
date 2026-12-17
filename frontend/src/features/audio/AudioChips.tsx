@@ -1,10 +1,10 @@
 import { useId } from 'react'
-import { Hash, Languages, MicVocal, Shapes, Timer } from 'lucide-react'
+import { Hash, Languages, MicVocal, Shapes, Timer, Volume2 } from 'lucide-react'
 import { ChipGroup } from '@/components/studio/chip'
 import { DurationFields } from '@/components/studio/duration-picker'
 import { DockChip } from '@/components/generate/DockChip'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { audioDurationPresets, KIND_NOUN, LEAD_VOICES, type LeadVoice, MAX_TAKES, maxAudioDuration, MUSIC_CATEGORIES, SONG_LANGUAGES, SUNG_AS, vocalLabel, VOCALS } from '@/lib/audio'
+import { audioDurationPresets, KIND_NOUN, LEAD_VOICES, type LeadVoice, MAX_TAKES, maxAudioDuration, MUSIC_CATEGORIES, MUSIC_LEVELS, type MusicLevel, ONE_RUN_MUSIC, SMALL_MUSIC_MAX, SONG_LANGUAGES, SUNG_AS, vocalLabel, VOCALS } from '@/lib/audio'
 import { useVoiceChoices } from '@/hooks/useGallery'
 import { useSongVoices } from '@/hooks/useStems'
 import { formatDuration } from '@/lib/duration'
@@ -34,14 +34,23 @@ export function AudioLengthChip({
         onChange={onChange}
         presets={audioDurationPresets(kind, model)}
         max={max}
-        limitNoun={kind === 'sfx' ? ' for a sound effect' : ` with ${model?.label ?? 'this model'}`}
+        limitNoun={kind === 'sfx' ? ' for a sound effect' : kind === 'music' ? '' : ` with ${model?.label ?? 'this model'}`}
         estimateLine={
-          estimate ? (
-            <p aria-live="polite" className="text-small text-studio-muted">
-              <span className="font-mono text-studio-text">{formatDuration(value)}</span> {KIND_NOUN[kind].one} · about {rangeText(estimate.low_s, estimate.high_s).replace(/^~/, '')} to make
-              {estimate.basis === 'measured' ? ' (measured on this server)' : ' (rough)'}
-            </p>
-          ) : null
+          <>
+            {kind === 'music' && value > SMALL_MUSIC_MAX && (
+              <p className="text-small text-studio-muted">
+                {value > ONE_RUN_MUSIC
+                  ? 'Made on the long-form model in parts that build on each other, joined with smooth crossfades.'
+                  : 'Made on the long-form model, so it has room to develop.'}
+              </p>
+            )}
+            {estimate && (
+              <p aria-live="polite" className="text-small text-studio-muted">
+                <span className="font-mono text-studio-text">{formatDuration(value)}</span> {KIND_NOUN[kind].one} · about {rangeText(estimate.low_s, estimate.high_s).replace(/^~/, '')} to make
+                {estimate.basis === 'measured' ? ' (measured on this server)' : ' (rough)'}
+              </p>
+            )}
+          </>
         }
       />
     </DockChip>
@@ -141,6 +150,19 @@ export function CategoryChip({ value, onChange }: { value: AudioCategory | null;
     <DockChip name="Category" showName value={label} icon={<Shapes aria-hidden />} active={!!value}>
       <ChipGroup label="Category" options={MUSIC_CATEGORIES} value={value} onChange={onChange} />
       <p className="text-small text-studio-muted">Instrument keeps to one instrument; Loop aims for a clean repeat.</p>
+    </DockChip>
+  )
+}
+
+export function LevelChip({ value, onChange }: { value: MusicLevel; onChange: (v: MusicLevel) => void }) {
+  const label = MUSIC_LEVELS.find((l) => l.value === value)?.label ?? 'Standard'
+  return (
+    <DockChip name="Level" showName value={label} icon={<Volume2 aria-hidden />} active={value !== 'standard'}>
+      <ChipGroup label="Level" options={MUSIC_LEVELS} value={value} onChange={(v) => onChange(v ?? 'standard')} />
+      <p className="text-small text-studio-muted">
+        Every track is evened out to one level, with the silence at the end trimmed and a clean fade. Standard suits most uploads; Calm is a
+        little softer; Sleep stays quiet all the way through.
+      </p>
     </DockChip>
   )
 }

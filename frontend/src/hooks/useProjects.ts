@@ -28,3 +28,16 @@ export function useCreateProject() {
     },
   })
 }
+
+/** A whole project goes: its script, pictures and finished films (Quick videos are projects too). */
+export function useDeleteProject() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.projects.remove(id),
+    onSuccess: (_, id) => {
+      qc.setQueryData<Project[]>(qk.projects, (old) => old?.filter((p) => p.id !== id))
+      qc.removeQueries({ queryKey: qk.project(id) })
+      for (const key of [qk.projects, qk.quickRecent, qk.mediaLists, qk.dashboard]) qc.invalidateQueries({ queryKey: key })
+    },
+  })
+}

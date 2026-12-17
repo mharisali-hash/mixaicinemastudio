@@ -407,12 +407,16 @@ def make_song(
 def make_music(
     ctx: Context,
     prompt: Annotated[str, Field(min_length=1, max_length=PROMPT_MAX, description="Genre, mood, instruments, tempo")],
-    duration_s: Annotated[float, Field(ge=1, le=380)] = 30.0,
+    duration_s: Annotated[float, Field(ge=1, le=600, description="Up to 10 minutes; past 2 minutes it is made "
+                                                                  "on the long model, in sections")] = 30.0,
     bpm: Annotated[int | None, Field(ge=40, le=220)] = None,
     count: Annotated[int, Field(ge=1, le=4)] = 1,
+    loudness: Annotated[Literal["standard", "calm", "sleep"], Field(
+        description="Finished level: standard -14 LUFS, calm -16, sleep -20")] = "standard",
 ) -> dict:
-    """Make instrumental music (no vocals): beds, scores, loops."""
-    return _audio(ctx, AudioGenerateIn(kind="music", prompt=prompt, duration_s=duration_s, bpm=bpm, count=count))
+    """Make instrumental music (no vocals): beds, scores, loops, long pieces."""
+    return _audio(ctx, AudioGenerateIn(kind="music", prompt=prompt, duration_s=duration_s, bpm=bpm, count=count,
+                                       loudness=loudness))
 
 
 @tool("generate", title="Make a sound effect")

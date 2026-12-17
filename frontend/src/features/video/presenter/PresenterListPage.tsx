@@ -11,7 +11,8 @@ import { EmptyState, ErrorState } from '@/components/studio/states'
 import { SwitchRow } from '@/components/studio/switch-row'
 import { useStudioCharacters } from '@/hooks/useCharacterStudio'
 import { useCharacterLooks } from '@/hooks/useCharacterLooks'
-import { useCreatePresenter, usePresenters } from '@/hooks/usePresenter'
+import { useCreatePresenter, useDeletePresenter, usePresenters } from '@/hooks/usePresenter'
+import { CardDelete } from '@/components/generate/CardDelete'
 import { BACKGROUNDS, scenesIn, type PresenterAspect } from '@/lib/presenter'
 import { announce } from '@/stores/ui'
 
@@ -19,6 +20,7 @@ const SELECT = 'h-8 w-full rounded-[6px] border border-studio-border-strong bg-s
 
 export function PresenterListPage() {
   const list = usePresenters()
+  const remove = useDeletePresenter()
   return (
     <main data-f6-region tabIndex={-1} aria-labelledby="presenter-h" className="relative h-full overflow-y-auto focus-visible:outline-none">
       <div className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-6 md:px-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -42,10 +44,10 @@ export function PresenterListPage() {
           )}
           <ul className="flex flex-col gap-2">
             {list.data?.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} className="flex items-center gap-1">
                 <Link
                   to={`/video/presenter/${p.id}`}
-                  className="flex flex-col rounded-[6px] border border-studio-border bg-studio-raised p-2 hover:border-studio-border-hover focus-visible:outline-2 focus-visible:outline-studio-accent"
+                  className="flex min-w-0 flex-1 flex-col rounded-[6px] border border-studio-border bg-studio-raised p-2 hover:border-studio-border-hover focus-visible:outline-2 focus-visible:outline-studio-accent"
                 >
                   <span dir="auto" className="truncate text-body font-medium">
                     {p.title || 'Untitled'}
@@ -55,6 +57,11 @@ export function PresenterListPage() {
                     {p.outputs.final ? ' · final made' : p.outputs.draft ? ' · draft made' : ''}
                   </span>
                 </Link>
+                <CardDelete
+                  name={p.title || 'Untitled'}
+                  description="The presenter video's script and scenes are deleted. Finished videos stay in your Library, where you can delete them too."
+                  onDelete={() => remove.mutateAsync(p.id)}
+                />
               </li>
             ))}
           </ul>
