@@ -52,6 +52,75 @@ export function Chips<T extends string | number>({
   )
 }
 
+/** One choice shown as picture cards. Same radio semantics as Chips. */
+export function PictureCards<T extends string>({
+  label,
+  labelledBy,
+  options,
+  value,
+  onChange,
+  picture,
+  allowNone,
+  hint,
+  className,
+  tint = 'from-[#b9a48a] to-[#6f6457]',
+}: {
+  label?: string
+  labelledBy?: string
+  options: readonly { id: T; label: string; tint?: string }[]
+  value: T | null
+  onChange: (v: T | null) => void
+  picture: (id: T) => string
+  allowNone?: boolean
+  hint?: React.ReactNode
+  className?: string
+  tint?: string
+}) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-1.5">
+      {label && (
+        <div id={id} className="section-label">
+          {label}
+        </div>
+      )}
+      <div role="radiogroup" aria-labelledby={labelledBy ?? id} className={cn('grid gap-2', className)}>
+        {options.map((o) => {
+          const picked = value === o.id
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={picked}
+              onClick={() => onChange(picked && allowNone ? null : o.id)}
+              className={cn(
+                'group relative aspect-[4/3] overflow-hidden rounded-[6px] border-2 bg-gradient-to-br text-left shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent',
+                o.tint ?? tint,
+                picked ? 'border-studio-accent' : 'border-transparent hover:border-studio-border-hover',
+              )}
+            >
+              <img
+                src={picture(o.id)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onError={(e) => (e.currentTarget.style.display = 'none')}
+                className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 pb-1.5 pt-6 text-small font-medium text-white">
+                {o.label}
+              </span>
+              {picked && <span aria-hidden className="absolute right-1.5 top-1.5 size-3 rounded-full border-2 border-white bg-studio-accent" />}
+            </button>
+          )
+        })}
+      </div>
+      {hint && <p className="text-small text-studio-muted">{hint}</p>}
+    </div>
+  )
+}
+
 /** Several choices, as toggle buttons. */
 export function MultiChips({
   label,

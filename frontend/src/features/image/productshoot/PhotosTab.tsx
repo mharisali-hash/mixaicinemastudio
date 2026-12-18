@@ -11,8 +11,8 @@ import { useLooks, useShootRun } from '@/hooks/useProductShoot'
 import { DEFAULT_PHOTO, photosPayload, shootApi, type PhotoForm, type ShootMode, type ShootOptions } from '@/lib/productShoot'
 import { cn, plural } from '@/lib/utils'
 import { announce } from '@/stores/ui'
-import { Chips, MultiChips } from './parts'
-import { panel } from './shared'
+import { Chips, MultiChips, PictureCards } from './parts'
+import { panel, sample } from './shared'
 
 const MODES: { id: ShootMode; label: string; hint: string }[] = [
   { id: 'exact', label: 'Exact', hint: 'Your product exactly as photographed, in a new scene' },
@@ -33,7 +33,7 @@ const GROUP_TINT: Record<string, string> = {
 function SceneCards({ options, value, onChange }: { options: ShootOptions; value: string | null; onChange: (id: string | null) => void }) {
   const [group, setGroup] = useState(options.groups[0]?.id ?? 'clothing')
   const id = useId()
-  const scenes = options.scenes.filter((s) => s.group === group)
+  const scenes = options.scenes.filter((s) => s.group === group).map((s) => ({ ...s, tint: GROUP_TINT[s.group] }))
   return (
     <div className="flex flex-col gap-2">
       <div id={id} className="section-label">
@@ -53,24 +53,7 @@ function SceneCards({ options, value, onChange }: { options: ShootOptions; value
           </button>
         ))}
       </div>
-      <div role="radiogroup" aria-labelledby={id} className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        {scenes.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            role="radio"
-            aria-checked={value === s.id}
-            onClick={() => onChange(value === s.id ? null : s.id)}
-            className={cn(
-              'flex aspect-[4/3] items-end rounded-[6px] border-2 bg-gradient-to-br p-2 text-left text-small font-medium text-white shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent',
-              GROUP_TINT[s.group] ?? GROUP_TINT.home,
-              value === s.id ? 'border-studio-accent' : 'border-transparent',
-            )}
-          >
-            <span className="drop-shadow">{s.label}</span>
-          </button>
-        ))}
-      </div>
+      <PictureCards labelledBy={id} options={scenes} value={value} onChange={onChange} picture={sample('scene')} allowNone className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6" />
     </div>
   )
 }
@@ -133,10 +116,25 @@ export function PhotosTab({ options, productIds }: { options: ShootOptions; prod
               placeholder="e.g. on a rooftop café table at golden hour, city blurred behind"
             />
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <Chips label="Shot" options={options.shots} value={form.shot} onChange={(v) => set('shot', v)} allowNone hint={form.shot ? undefined : "Empty: the scene's own"} />
-            <Chips label="Shadow" options={options.shadows} value={form.shadow} onChange={(v) => v && set('shadow', v)} />
-          </div>
+          <PictureCards
+            label="Shot"
+            options={options.shots}
+            value={form.shot}
+            onChange={(v) => set('shot', v)}
+            picture={sample('shot')}
+            allowNone
+            hint={form.shot ? undefined : "None picked: the scene's own framing."}
+            className="grid-cols-3 sm:grid-cols-6"
+          />
+          <PictureCards
+            label="Shadow"
+            options={options.shadows}
+            value={form.shadow}
+            onChange={(v) => v && set('shadow', v)}
+            picture={sample('shadow')}
+            tint="from-[#efe9df] to-[#c9bfae]"
+            className="grid-cols-3 sm:grid-cols-5 lg:max-w-[75%]"
+          />
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${uid}-props`}>Props around it (optional)</Label>
             <Input
@@ -159,10 +157,18 @@ export function PhotosTab({ options, productIds }: { options: ShootOptions; prod
       )}
 
       {plain && (
-        <div className="grid gap-4 md:grid-cols-2">
+        <>
           <Chips label="Background" options={options.backdrops.map((b) => ({ id: b.id, label: b.id.charAt(0).toUpperCase() + b.id.slice(1) }))} value={form.backdrop} onChange={(v) => v && set('backdrop', v)} />
-          <Chips label="Shadow" options={options.shadows} value={form.shadow} onChange={(v) => v && set('shadow', v)} />
-        </div>
+        <PictureCards
+          label="Shadow"
+          options={options.shadows}
+          value={form.shadow}
+          onChange={(v) => v && set('shadow', v)}
+          picture={sample('shadow')}
+          tint="from-[#efe9df] to-[#c9bfae]"
+          className="grid-cols-3 sm:grid-cols-5 lg:max-w-[75%]"
+        />
+        </>
       )}
 
       <div className="grid gap-4 md:grid-cols-2">
