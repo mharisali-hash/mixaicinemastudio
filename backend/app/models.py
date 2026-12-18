@@ -1226,3 +1226,15 @@ def _classify_new_jobs(session, _ctx, _instances):
                     gen = session.get(Generation, obj.generation_id)
         obj.lane = lane_for(obj.type, gen.kind if gen else None, gen.target_type if gen else None,
                             gen.project_id if gen else None, get_settings().video_frames_on_video_gpu)
+
+
+class ProductLook(Base):
+    """A Product Shoot setup saved to use again (M25): scene, shot, light, props, shape. Shared by the workspace."""
+    __tablename__ = "product_look"
+    id: Mapped[str] = _id()
+    workspace_id: Mapped[str] = _ws()
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    name: Mapped[str] = mapped_column(String(80))
+    recipe: Mapped[dict] = mapped_column(JSON, default=dict)
+    preview_generation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

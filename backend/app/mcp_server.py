@@ -39,7 +39,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.dialogue_schemas import RenderIn
 from app.dub.schemas import TranscribeIn
-from app.models import Character, Generation, Job, Transcript
+from app.models import Character, Generation, Job, MediaItem, Transcript
 from app.podcast.schemas import EpisodeIn, Format, Host
 from app.schemas import (AudioGenerateIn, CharacterCreate, CharacterPatch, GenerationCreate, ImageAspect, ImageEditIn,
                          ImageGenerateIn, JobOut, MediaItemOut, Model3DIn, Model3DLogo, Model3DViews, SheetIn,
@@ -264,6 +264,105 @@ def edit_image(
                     "next": "wait_for_job with the one job_id (it finishes after the last picture), then get_media "
                             "with each media_id"}
         return _batch(out, model=out.model_resolved)
+
+
+def _shoot_product(db: Session, cur: CurrentUser, ref: str) -> tuple[str | None, dict | None]:
+    """A Product Shoot product id for `ref`: itself, or a new product (cut out first, so not ready yet)."""
+    from app.product_shoot import service as ps
+
+    item = db.get(MediaItem, ref)
+    if item is not None and item.workspace_id == cur.workspace_id and item.home == ps.PRODUCT_HOME:
+        p = ps.product_out(db, item)
+    else:
+        p = ps.add_product(db, cur.workspace_id, cur.id, ref)
+        db.commit()
+    if p["state"] == "ready":
+        return p["id"], None
+    if p["state"] == "failed":
+        raise ToolError("The product couldn't be cut out of that photo; try a clearer one")
+    return None, {"product_id": p["id"], "job_id": p["job_id"],
+                  "next": "The product is being cut out. wait_for_job with job_id, then call this tool again "
+                          "with product_id as the product"}
+
+
+@tool("generate", title="Product photos")
+def product_shoot_photos(
+    ctx: Context,
+    product: Annotated[str, Field(description="A product photo (media_id or generation_id), or a product_id this "
+                                              "tool gave back")],
+    scene: Annotated[str | None, Field(max_length=40, description="A scene id from the Product Shoot page "
+                                                                  "(marble, velvet, wood-table, eid-lights...)")] = None,
+    scene_text: Annotated[str | None, Field(max_length=600, description="Or a setting in your own words")] = None,
+    mode: Annotated[Literal["exact", "free", "packshot"], Field(description="exact keeps the real product pixels; "
+                                                                            "free lets the model redraw it into "
+                                                                            "the scene; packshot is a plain "
+                                                                            "white marketplace picture")] = "exact",
+    shot: Annotated[Literal["studio", "lifestyle", "in_use", "flat_lay", "close_up", "hero"] | None,
+                    Field(description="Empty: the scene's own")] = None,
+    aspect: Annotated[Literal["1:1", "4:5", "3:4", "9:16", "16:9"], Field()] = "1:1",
+    takes: Annotated[int, Field(ge=1, le=4)] = 2,
+) -> dict:
+    """Product photography: the product in a styled scene, or a white packshot. Exact mode keeps the product
+    exactly as photographed."""
+    from app.api import product_shoot as api_ps
+    from app.product_shoot import service as ps
+
+    with acting(ctx, "generate") as (db, cur):
+        pid, waiting = _shoot_product(db, cur, product)
+        if waiting:
+            return waiting
+        if mode == "packshot":
+            out = ps.packshot(db, cur, api_ps.PackshotIn(product_ids=[pid], aspect=aspect))
+            db.commit()
+            return {"items": [_item(i) for i in lib.items_out(db, out["items"])], "product_id": pid}
+        if not scene and not (scene_text or "").strip():
+            raise ToolError("Give a scene id or describe a setting")
+        out = ps.photos(db, cur, api_ps.PhotosIn(product_ids=[pid], mode=mode, scene_id=scene, scene_text=scene_text,
+                                                 shot=shot, aspect=aspect, takes=takes))
+        return {"items": [_item(i) for i in out["items"]], "jobs": [_job(j) for j in out["jobs"]],
+                "product_id": pid, "next": "wait_for_job with each job_id; the finished job carries a download_url"}
+
+
+@tool("generate", title="Product video")
+def product_shoot_video(
+    ctx: Context,
+    image_id: Annotated[str, Field(description="A finished product picture: media_id or generation_id")],
+    camera: Annotated[Literal["push_in", "pull_out", "orbit", "pan_label", "rise", "parallax", "handheld",
+                              "light_sweep"], Field()] = "push_in",
+    scene_motion: Annotated[Literal["steam", "ripples", "petals", "mist", "light_rays", "breeze", "rain", "snow",
+                                    "sparkle"] | None, Field()] = None,
+    duration_s: Annotated[Literal[5, 8, 10], Field()] = 5,
+    aspect: Annotated[Literal["9:16", "1:1", "16:9"], Field()] = "9:16",
+) -> dict:
+    """A short product video (5-10 s) from a picture: the camera and the setting move, the product stays still."""
+    from app.api import product_shoot as api_ps
+    from app.product_shoot import service as ps
+
+    with acting(ctx, "generate") as (db, cur):
+        v = ps.video(db, cur, api_ps.VideoIn(image_id=image_id, camera=camera, scene_motion=scene_motion,
+                                             duration_s=duration_s, aspect=aspect))["item"]
+        return {**_item(v), **({"job": _job(v.job)} if v.job else {})}
+
+
+@tool("generate", title="Try on")
+def try_on(
+    ctx: Context,
+    person_id: Annotated[str, Field(description="The person: a photo (media_id or generation_id)")],
+    product_ids: Annotated[list[str], Field(min_length=1, max_length=2, description="The garment or item photos")],
+    category: Annotated[Literal["top", "kameez", "dress", "trousers", "abaya", "jacket", "shoes", "bag", "necklace",
+                                "earrings", "watch", "glasses"], Field()],
+    consent: Annotated[bool, Field(description="Required for a real person's photo: it's you, or you have their "
+                                               "permission")] = False,
+) -> dict:
+    """Put clothing or accessories on a person. Fully clothed only; small items also get a close-up."""
+    from app.api import product_shoot as api_ps
+    from app.product_shoot import service as ps
+
+    with acting(ctx, "generate") as (db, cur):
+        out = ps.on_model(db, cur, api_ps.OnModelIn(person_ids=[person_id], product_ids=product_ids,
+                                                    category=category, consent=consent))
+        return {"items": [_item(i) for i in out["items"]], "jobs": [_job(j) for j in out["jobs"]],
+                "next": "wait_for_job with each job_id; the finished job carries a download_url"}
 
 
 @tool("generate", title="Upscale")

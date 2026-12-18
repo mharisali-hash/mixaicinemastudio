@@ -471,6 +471,16 @@ def handle_generate(ctx: JobContext) -> dict:
         if why := nothing_removed(db, gen, abs_path):
             abs_path.unlink(missing_ok=True)
             raise RuntimeError(why)
+    if paste := ((gen.params or {}).get("product_shoot") or {}).get("paste"):
+        # Product Shoot, Exact mode: the real product's pixels back over the painted scene
+        from app.product_shoot.compose import paste_back
+
+        ctx.progress(0.99, "Putting the product back exactly")
+        layer = get_settings().data_dir / paste["layer"]
+        if layer.is_file():
+            done = paste_back(abs_path, layer, paste.get("match_light", True))
+            gen.params = {**gen.params, "product_shoot": {**gen.params["product_shoot"], "result": done}}
+            meta["product_shoot"] = done
     content_policy.check_after(ctx, gen, abs_path, result.media_type)
     if (gen.params or {}).get("bulk") and result.media_type.startswith("image/"):
         # an admin bulk run may ask one yes/no question of every picture (app.bulk.check)

@@ -67,6 +67,10 @@ def _size(m: mc.Model, aspect: str) -> tuple[int, int]:
 
 @router.post("/generate", response_model=VideoGenerateOut, status_code=202)
 def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    return make_video(body, db, cur)
+
+
+def make_video(body: VideoGenerateIn, db: Session, cur: CurrentUser, extra: dict | None = None) -> VideoGenerateOut:
     prompt = body.prompt.strip()
     if not mn.plain(prompt).strip():
         raise HTTPException(422, "A prompt is required")
@@ -138,6 +142,7 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
         params["camera"] = body.camera.model_dump(exclude_none=True)
         prompt = cam.compose(prompt, body.camera)
 
+    params.update(extra or {})
     prompt, params = brand.apply_to_request(db, cur.workspace_id, body.brand_kit_id, prompt, params)
     title = (body.title or "").strip() or lib.short_title(mn.plain(body.prompt))
     item = MediaItem(id=new_id(), workspace_id=cur.workspace_id, kind="video", origin="generated", title=title,

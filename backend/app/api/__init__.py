@@ -25,6 +25,7 @@ from app.api import print as print_studio
 from app.api import implant
 from app.api import implant_patient
 from app.api import site
+from app.api import product_shoot
 
 router = APIRouter(prefix="/api")
 # before the /audio/{item_id}/... routes, so /audio/remix/recipes is never read as an item id
@@ -44,6 +45,7 @@ router.include_router(poetry.router)
 router.include_router(presenter.router)
 router.include_router(ads.router)
 router.include_router(model3d.router)
+router.include_router(product_shoot.router)
 router.include_router(tokens.router, include_in_schema=False)
 router.include_router(admin.router, include_in_schema=False)
 router.include_router(admin_panel.router, include_in_schema=False)

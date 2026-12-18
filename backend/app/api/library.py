@@ -259,6 +259,12 @@ def _check_style(style: str | None) -> st.Style | None:
 
 @router.post("/images/generate", response_model=ImageBatchOut, status_code=202)
 def generate_images(body: ImageGenerateIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    return make_images(body, db, cur)
+
+
+def make_images(body: ImageGenerateIn, db: Session, cur: CurrentUser, extra: dict | None = None,
+                home: str | None = None) -> ImageBatchOut:
+    """The route's work; studios built on it (Product Shoot) add their own params and keep parts hidden."""
     style = _check_style(body.style)
     if not body.prompt.strip():
         raise HTTPException(422, "A prompt is required")
@@ -292,6 +298,7 @@ def generate_images(body: ImageGenerateIn, db: Session = Depends(get_db), cur: C
     params["model"] = model.id
     if speed:
         params["speed"] = speed.id
+    params.update(extra or {})
     prompt, params = brand.apply_to_request(db, cur.workspace_id, body.brand_kit_id, prompt, params)
     if body.set_size:
         if body.set_size > get_settings().edit_set_max:
@@ -312,7 +319,7 @@ def generate_images(body: ImageGenerateIn, db: Session = Depends(get_db), cur: C
             params["batch"] = {"index": body.batch_index}
     # the fast models draw several pictures in one run (app.image_batch); the rest get a job each
     per_run = image_batch.size_for(model, speed, body.count, params)
-    home = lib.home_of(body.part_of)
+    home = home or lib.home_of(body.part_of)
     items, jobs = [], []
     for start in range(0, body.count, per_run):
         seed = (body.seed + start) % 2**31 if body.seed is not None else None
@@ -426,6 +433,11 @@ def _tool_images(db: Session, cur: CurrentUser, body: ImageEditIn, tool: it.Imag
 
 @router.post("/images/edit", response_model=ImageBatchOut, status_code=202)
 def edit_images(body: ImageEditIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    return make_edits(body, db, cur)
+
+
+def make_edits(body: ImageEditIn, db: Session, cur: CurrentUser, extra: dict | None = None,
+               home: str | None = None) -> ImageBatchOut:
     template = templates().get(body.template_id) if body.template_id else None
     if body.template_id and (template is None or template.get("target") != "image-edit"):
         raise HTTPException(422, f"'{body.template_id}' isn't an Edit Image template")
@@ -466,6 +478,7 @@ def edit_images(body: ImageEditIn, db: Session = Depends(get_db), cur: CurrentUs
         params["template_id"] = body.template_id
     if fallback:
         params["tool_fallback"] = fallback
+    params.update(extra or {})
     prompt, params = brand.apply_to_request(db, cur.workspace_id, body.brand_kit_id, instruction, params, edit=True,
                                             max_refs=model.max_refs or 3)
     if body.set_size:
@@ -478,7 +491,7 @@ def edit_images(body: ImageEditIn, db: Session = Depends(get_db), cur: CurrentUs
     items, jobs = [], []
     for i in range(body.count):
         seed = (body.seed + i) % 2**31 if body.seed is not None else None
-        item, job = _new_image_item(db, cur, title, prompt, dict(params), seed, into)
+        item, job = _new_image_item(db, cur, title, prompt, dict(params), seed, into, home)
         items.append(item)
         jobs.append(job)
     db.commit()
