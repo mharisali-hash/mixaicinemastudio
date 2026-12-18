@@ -160,3 +160,13 @@ def test_long_h3_takes_are_made_in_pieces(h3_engine, tmp_path):
     shot_speech.timing(params, 40.0, allow_long=True)
     assert params["engine"] == "h3" and params["continuity"] == "i2v" and len(params["chunks"]) == 3
     assert longtake.estimate(40, engine="h3")["chunks"] == 3
+
+
+def test_a_start_picture_keeps_its_person_and_place(tmp_path):
+    lk = Lookup(tmp_path)
+    p = plan_generation("video", "a boy talks in a cosy living room", {"model": "minimax_h3", "duration_s": 5,
+                        "first_frame_id": "s"}, 1, lk)
+    # without this H3 played the picture as shot one and cut to another boy in another room (18 Dec)
+    assert p.inputs["prompt"].startswith("One continuous shot") and "cosy living room" in p.inputs["prompt"]
+    p = plan_generation("video", "waves at dusk", {"model": "minimax_h3", "duration_s": 5}, 1, lk)
+    assert p.inputs["prompt"].startswith("waves at dusk")

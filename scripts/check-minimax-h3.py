@@ -15,6 +15,7 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-minimax-h3.py time lipsync --first face.png --audio voice.wav --ref  # reference model
     python3 scripts/check-minimax-h3.py download --lite       # h3lite's W4A8 model (Kijai, Hugging Face), ~12.5 GB
     python3 scripts/check-minimax-h3.py compare [--first a.png]  # same 768p clip: now / sparse attention / W4A8
+    python3 scripts/check-minimax-h3.py join --first a.png     # 30 s in two pieces: last frame vs last 22 frames
 
 `time` builds the official ComfyUI benchmark workflow (scripts/h3_trial_graph.json, from Comfy-Org/workflow_templates)
 with the files that are installed, queues it, and reports wall time, peak VRAM and the output file. Paste it back.
@@ -529,11 +530,105 @@ def compare(args: list[str]) -> int:
     return 0 if all(r["ok"] for _, r in rows) else 1
 
 
+# ---------------------------------------------------------------- joining long clips (owner, 18 Dec)
+# LTX keeps people and places across a long take because each piece is handed the last frames of the one before.
+# `join` makes a 30 s clip as two 15 s H3 pieces and joins them two ways, from the same first piece:
+#   lastframe: the second piece starts on the last frame only (what the app does now)
+#   context:   the second piece is handed the last 22 frames and their sound with MiniMaxH3AddGuide, like LTX
+
+KEEP = ("One continuous shot with no cuts and no scene change. The video starts exactly on the given picture "
+        "and stays in it: the same person with the same face, hair, age and clothes, the same room, background "
+        "and lighting. Only add the movement described next.")
+TAIL = 22  # 17 + 5, a length H3 takes
+
+
+def piece(url: str, base: dict, prompt: str, first: str | None = None, tail: str | None = None) -> dict:
+    g = json.loads(json.dumps(base))
+    i2v = g["140:131"]["inputs"]
+    i2v["prompt"] = prompt
+    i2v.pop("first_frame", None)
+    if first:
+        g["990"] = {"class_type": "LoadImage", "inputs": {"image": upload(url, first)}}
+        i2v["first_frame"] = ["990", 0]
+    if tail:
+        g["993"] = {"class_type": "VHS_LoadVideo", "inputs": {
+            "video": upload(url, tail), "force_rate": 24, "custom_width": 0, "custom_height": 0,
+            "frame_load_cap": 0, "skip_first_frames": 0, "select_every_nth": 1, "format": "None"}}
+        g["994"] = {"class_type": "ImageScale", "inputs": {"image": ["993", 0], "upscale_method": "lanczos",
+                    "width": i2v["width"], "height": i2v["height"], "crop": "center"}}
+        g["992"] = {"class_type": "MiniMaxH3AddGuide", "inputs": {
+            "positive": ["140:131", 0], "latent": ["140:131", 1], "vae": ["140:119", 0], "audio_vae": ["140:120", 0],
+            "image": ["994", 0], "audio": ["993", 2], "frame_idx": 0}}
+        g["140:126"]["inputs"]["conditioning"] = ["992", 0]
+    return g
+
+
+def ffmpeg(*a: str) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True)
+
+
+def join(args: list[str]) -> int:
+    url = opt(args, "--url", comfy_urls()[0]).rstrip("/")
+    pic = opt(args, "--first")
+    if not pic or not Path(pic).is_file():
+        sys.exit("join needs --first picture.png")
+    prompt = opt(args, "--prompt", "The person talks warmly to the camera, small natural head movements, "
+                                   "then smiles and looks around the room. Audio: their voice, soft room tone.")
+    base = trial_graph(url, ["i2v", "--mp", "1.0", "--steps", "4", "--seconds", "15"])
+    w, h = {"16:9": (1344, 768), "9:16": (768, 1344), "1:1": (1024, 1024), "4:3": (1152, 864),
+            "3:4": (864, 1152)}[opt(args, "--aspect") or picture_aspect(pic)]
+    base["140:131"]["inputs"].update(width=w, height=h)
+    base.pop("115")
+    out = comfy_root() / "output"
+    work = out / "mixai-trial"
+    work.mkdir(parents=True, exist_ok=True)
+
+    print("\n=== piece 1 (15 s from your picture) ===")
+    g = piece(url, base, f"{KEEP} {prompt}", first=pic)
+    g["92"]["inputs"]["filename_prefix"] = "mixai-trial/H3_join_piece1"
+    r1 = run(url, g)
+    if not r1["ok"]:
+        return 1
+    p1 = out / next(o for o in r1["outputs"] if o.endswith(".mp4")).lstrip("/")
+    last = work / "H3_join_last.png"
+    tail = work / "H3_join_tail.mp4"
+    ffmpeg("-sseof", "-0.1", "-i", str(p1), "-frames:v", "1", "-update", "1", str(last))
+    ffmpeg("-sseof", f"-{TAIL / 24:.4f}", "-i", str(p1), "-frames:v", str(TAIL), "-c:v", "libx264", "-crf", "10",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", str(tail))
+
+    rows = [("piece 1", r1)]
+    for name, kw, skip in (("lastframe", {"first": str(last)}, 1), ("context", {"tail": str(tail)}, TAIL)):
+        print(f"\n=== piece 2, {name} ===")
+        g = piece(url, base, f"{KEEP} {prompt}" if name == "lastframe" else
+                  f"One continuous shot that carries straight on from the given frames: same person, same place, "
+                  f"same light, no cuts. {prompt}", **kw)
+        g["140:129"]["inputs"]["noise_seed"] = base["140:129"]["inputs"]["noise_seed"] + 1
+        g["92"]["inputs"]["filename_prefix"] = f"mixai-trial/H3_join_piece2_{name}"
+        r = run(url, g)
+        rows.append((f"piece 2 {name}", r))
+        if not r["ok"]:
+            continue
+        p2 = out / next(o for o in r["outputs"] if o.endswith(".mp4")).lstrip("/")
+        # drop the frames piece 2 repeats, then one 30 s file with a straight cut at the join
+        joined = work / f"H3_join_{name}.mp4"
+        ffmpeg("-i", str(p1), "-i", str(p2), "-filter_complex",
+               f"[1:v]trim=start_frame={skip},setpts=PTS-STARTPTS[v2];[1:a]atrim=start={skip / 24:.4f},"
+               f"asetpts=PTS-STARTPTS[a2];[0:v][0:a][v2][a2]concat=n=2:v=1:a=1[v][a]",
+               "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", str(joined))
+        print(f"Joined: {joined}  (the join is at about 15 s)")
+    print("\nSummary:")
+    for name, r in rows:
+        print(f"  {name:18} {'ok' if r['ok'] else 'FAILED':6} {r['took']:6.0f} s")
+    print(f"Watch {work}/H3_join_lastframe.mp4 and H3_join_context.mp4 around the 15 s mark.")
+    return 0
+
+
 def main() -> int:
     cmd, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("check", [])
     return {"check": lambda: check(),
             "download": lambda: download_lite(rest) if "--lite" in rest else download(rest),
-            "time": lambda: time_run(rest), "compare": lambda: compare(rest)}.get(
+            "time": lambda: time_run(rest), "compare": lambda: compare(rest), "join": lambda: join(rest)}.get(
         cmd, lambda: sys.exit(__doc__))()
 
 

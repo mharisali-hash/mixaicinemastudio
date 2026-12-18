@@ -433,11 +433,21 @@ def _lipsync_engine(params: dict) -> str:
     return mc.lipsync_engine(params.get("lipsync_engine") or get_settings().film_lipsync_engine)
 
 
+# H3 learned from multi-shot trailers: when the words describe another place or person than the start picture,
+# it plays the picture as shot one and cuts to a new scene (boy in a different room, 18 Dec). Saying "one shot,
+# this picture" first keeps the person and the place; the lip-sync trial that was rated excellent said the same.
+H3_KEEP = ("One continuous shot with no cuts and no scene change. The video starts exactly on the given picture "
+           "and stays in it: the same person with the same face, hair, age and clothes, the same room, background "
+           "and lighting. Only add the movement described next.")
+
+
 def h3_plan(prompt: str, seed: int, aspect: str, frames: int, images: dict, sources: dict, *,
             audio_start_s: float = 0.0) -> Plan:
     """MiniMax H3 at 24 fps: it renders 17n+5 frames, so the graph cuts picture and sound back to `frames`.
     With images["speech_audio"] the voice is trimmed to the take's window and pinned from frame 0 (lip sync)."""
     w, h = H3_SIZES.get(aspect, H3_SIZES["16:9"])
+    if "first_image" in images:
+        prompt = f"{H3_KEEP} {prompt}"
     render = mc.h3_render_frames(frames)
     frames = min(frames, render)
     inputs: dict[str, Any] = {"prompt": prompt, "width": w, "height": h, "num_frames": render, "fps": 24.0,
