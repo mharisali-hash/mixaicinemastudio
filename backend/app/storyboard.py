@@ -416,7 +416,7 @@ def prepare_shot_generation(db: Session, shot: Shot, kind: str, prompt: str, par
             last_frame_id=end.id if end else None,
             duration_s=duration,
             fps=FPS,
-            # H3 makes up to 15 s in one go; LTX stops at one 257-frame pass
+            # H3 makes up to 10 s in one go; LTX stops at one 257-frame pass
             num_frames=frames_for(duration, FPS) if models_catalog.h3_fits(duration)
             else min(frames_for(duration, FPS), MAX_TAKE_FRAMES),
         )

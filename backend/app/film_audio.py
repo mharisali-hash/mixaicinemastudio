@@ -32,7 +32,7 @@ log = logging.getLogger("mixai.film_audio")
 
 PIECE_S = 10.0  # one LTX pass; a longer cut becomes consecutive shots
 # LTX's mouth goes still more often the longer a lip-synced take runs; speaking pieces stay short there
-LIPSYNC_PIECE_S = {"ltx": 6.0, "wan_s2v": PIECE_S, "h3": 15.0}  # H3: one clip of up to 15 s
+LIPSYNC_PIECE_S = {"ltx": 6.0, "wan_s2v": PIECE_S, "h3": 10.0}  # H3: one clip of up to 10 s (mc.H3_MAX_S)
 LIPSYNC_ENGINES = ("ltx", "wan_s2v", "h3")
 SILENT_S = (2.0, 4.0)
 LONG_LINE_S = 9.0

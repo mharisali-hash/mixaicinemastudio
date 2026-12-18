@@ -439,6 +439,9 @@ def _lipsync_engine(params: dict) -> str:
 H3_KEEP = ("One continuous shot with no cuts and no scene change. The video starts exactly on the given picture "
            "and stays in it: the same person with the same face, hair, age and clothes, the same room, background "
            "and lighting. Only add the movement described next.")
+# a later piece of a long take starts on the last frames of the one before (wording from the 18 Dec join trial)
+H3_CARRY_ON = ("One continuous shot that carries straight on from the given frames: the same person, the same place "
+               "and the same light, with no cuts.")
 
 
 def h3_plan(prompt: str, seed: int, aspect: str, frames: int, images: dict, sources: dict, *,
@@ -446,7 +449,9 @@ def h3_plan(prompt: str, seed: int, aspect: str, frames: int, images: dict, sour
     """MiniMax H3 at 24 fps: it renders 17n+5 frames, so the graph cuts picture and sound back to `frames`.
     With images["speech_audio"] the voice is trimmed to the take's window and pinned from frame 0 (lip sync)."""
     w, h = H3_SIZES.get(aspect, H3_SIZES["16:9"])
-    if "first_image" in images:
+    if "context_video" in images:
+        prompt = f"{H3_CARRY_ON} {prompt}"
+    elif "first_image" in images:
         prompt = f"{H3_KEEP} {prompt}"
     render = mc.h3_render_frames(frames)
     frames = min(frames, render)
@@ -461,10 +466,13 @@ def h3_plan(prompt: str, seed: int, aspect: str, frames: int, images: dict, sour
 
 def h3_chunk_plan(prompt: str, params: dict, seed: int, lookup) -> Plan:
     """One piece of an H3 long take: the first starts on the start picture (or from words alone), the rest on
-    the last frame of the piece before; the end picture, if any, closes the last one."""
+    the last 22 frames of the piece before (or its last frame, in a lip-synced take); the end picture, if any,
+    closes the last one."""
     aspect = params.get("aspect_ratio") or lookup.project_aspect(params.get("project_id")) or "16:9"
     images: dict[str, Path | list[Path]] = {}
-    if params.get("first_image_path"):
+    if params.get("context_video"):
+        images["context_video"] = Path(params["context_video"])
+    elif params.get("first_image_path"):
         images["first_image"] = Path(params["first_image_path"])
     elif params.get("first_frame_id"):
         images["first_image"] = lookup.generation_file(params["first_frame_id"])
@@ -474,6 +482,8 @@ def h3_chunk_plan(prompt: str, params: dict, seed: int, lookup) -> Plan:
         images["speech_audio"] = Path(params["speech_audio"])
     sources = {"chunk_idx": params.get("chunk_idx"), "first_frame_id": params.get("first_frame_id"),
                "last_frame_id": params.get("last_frame_id"), "lipsync": bool(params.get("speech_audio"))}
+    if params.get("context_video"):
+        sources["context_frames"] = params.get("context_frames")
     return h3_plan(prompt, seed, aspect, int(params["num_frames"]), images, sources,
                    audio_start_s=float(params.get("audio_start_s") or 0.0))
 

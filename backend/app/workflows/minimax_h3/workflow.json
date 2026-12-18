@@ -174,7 +174,7 @@
     0
    ],
    "conditioning": [
-    "21",
+    "27",
     0
    ]
   }
@@ -368,6 +368,71 @@
    "extra_tokens": 256,
    "sink_conditioning": "exact_kv_and_rows",
    "verbose": false
+  }
+ },
+ "25": {
+  "class_type": "VHS_LoadVideo",
+  "_meta": {
+   "title": "ContextVideo"
+  },
+  "inputs": {
+   "video": "",
+   "force_rate": 24,
+   "custom_width": 0,
+   "custom_height": 0,
+   "frame_load_cap": 0,
+   "skip_first_frames": 0,
+   "select_every_nth": 1,
+   "format": "None"
+  }
+ },
+ "26": {
+  "class_type": "ImageScale",
+  "_meta": {
+   "title": "ContextScale"
+  },
+  "inputs": {
+   "image": [
+    "25",
+    0
+   ],
+   "upscale_method": "lanczos",
+   "width": 1344,
+   "height": 768,
+   "crop": "center"
+  }
+ },
+ "27": {
+  "class_type": "MiniMaxH3AddGuide",
+  "_meta": {
+   "title": "ContextGuide"
+  },
+  "inputs": {
+   "positive": [
+    "21",
+    0
+   ],
+   "latent": [
+    "10",
+    1
+   ],
+   "vae": [
+    "4",
+    0
+   ],
+   "audio_vae": [
+    "5",
+    0
+   ],
+   "image": [
+    "26",
+    0
+   ],
+   "audio": [
+    "25",
+    2
+   ],
+   "frame_idx": 0
   }
  }
 }

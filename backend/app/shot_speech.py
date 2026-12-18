@@ -355,11 +355,11 @@ def timing(params: dict, dur: float, *, allow_long: bool) -> None:
     continues from the previous chunk's frames: the i2v fallback has no way to carry the audio over."""
     params.update(duration_s=dur, fps=params.get("fps") or FPS, num_frames=frames_for(dur, FPS))
     engine = mc.lipsync_engine(params.get("lipsync_engine") or get_settings().film_lipsync_engine)
-    # H3 lip-syncs up to 15 s in one clip, and longer in 15 s pieces that each hear their own part of the voice
+    # H3 lip-syncs up to 10 s in one clip, and longer in 10 s pieces that each hear their own part of the voice
     h3 = "h3" if engine == "h3" and mc.video_engine() == "h3" else "ltx"
     if allow_long and longtake.is_long(dur, h3):
         if h3 == "h3":
-            longtake.init_params(params, "h3")
+            longtake.init_params(params, "h3", speech=True)
         else:
             overlap = longtake.context_frames("extend")
             params.update(longtake=True, continuity="extend", context_frames=overlap,

@@ -73,7 +73,9 @@ QWEN_TURBO = "Wuli-Qwen-Image-2512-Turbo-LoRA-2steps-V1.0-bf16.safetensors"
 SINGLE_PASS_S = 256 / 24  # 257 frames, one LTX pass
 WAN_FPS = 16.0
 WAN_FRAMES = 81
-H3_MAX_S = 15.0
+# H3 can make 15 s, but given that long it tends to cut to a second shot after a few seconds (a 15 s clip from
+# a close-up jumped to a wide shot in another room at 3.5 s, two seeds, 18 Dec); 10 s clips held the shot
+H3_MAX_S = 10.0
 H3_SIZES = {"16:9": (1344, 768), "9:16": (768, 1344), "1:1": (1024, 1024), "4:3": (1152, 864),
             "2.39:1": (1536, 640)}
 SA3_LICENCE = "Stability AI Community Licence: free for commercial use under US$1M annual revenue"

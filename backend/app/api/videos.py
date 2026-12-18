@@ -131,7 +131,7 @@ def generate_video(body: VideoGenerateIn, db: Session = Depends(get_db), cur: Cu
     if body.negative:
         params["negative"] = body.negative.strip()
     if long_take:
-        longtake.init_params(params, engine)
+        longtake.init_params(params, engine, speech=sound is not None)
     if mentioned.mentions:
         params["mentions"] = mentioned.mentions
     if body.camera is not None and not body.camera.is_empty():

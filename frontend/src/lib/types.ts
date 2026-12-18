@@ -1515,7 +1515,7 @@ export interface VideoGenerateRequest extends MagicFields {
   aspect?: VideoAspect
   image_id?: string
   end_image_id?: string
-  // MiniMax H3: lip-sync to this Library audio; the clip runs as long as it, up to 15 s
+  // MiniMax H3: lip-sync to this Library audio; the clip runs as long as it
   audio_id?: string
   seed?: number
   smooth_motion?: boolean

@@ -15,7 +15,7 @@ def test_frames_are_17n_plus_5():
     for secs in (1, 4, 5, 7.5, 10, 15, 30):
         f = mc.h3_frames(secs)
         assert f % 17 == 5 and f >= secs * 24 or secs > mc.H3_MAX_S
-    assert mc.h3_frames(5) == 124 and mc.h3_frames(30) == mc.h3_frames(15) == 362
+    assert mc.h3_frames(5) == 124 and mc.h3_frames(30) == mc.h3_frames(10) == 243
 
 
 def test_template_with_and_without_pictures():
@@ -53,13 +53,13 @@ def test_create_video_with_h3(client, monkeypatch):
         g = db.get(Generation, r.json()["generation_id"])
         assert g.params["num_frames"] == 124 and g.params["duration_s"] == pytest.approx(123 / 24, abs=1e-3)
         assert g.params["last_frame_id"] == b["generation_id"]
-    # past 15 s H3 makes it in pieces and joins them, like an LTX long take
+    # past 10 s H3 makes it in pieces that share 22 frames and joins them, like an LTX long take
     r = client.post("/api/videos/generate", json={"prompt": "x", "model": "minimax_h3", "duration_s": 20})
     assert r.status_code == 202, r.text
     with SessionLocal() as db:
         p = db.get(Generation, r.json()["generation_id"]).params
-        assert p["longtake"] and p["engine"] == "h3" and p["continuity"] == "i2v" and len(p["chunks"]) == 2
-        assert p["duration_s"] == 20 and p["num_frames"] == 481
+        assert p["longtake"] and p["engine"] == "h3" and p["continuity"] == "context" and p["context_frames"] == 22
+        assert len(p["chunks"]) == 3 and p["duration_s"] == 20 and p["num_frames"] == 481
 
     monkeypatch.setattr(get_settings(), "video_allow_noncommercial", False)
     assert mc.hidden(mc.MODELS["minimax_h3"]) and not mc.hidden(mc.MODELS["ltx23_hq"])
@@ -77,7 +77,7 @@ def h3_engine(monkeypatch):
 
 def test_default_follows_the_engine(h3_engine, monkeypatch):
     assert mc.default_for("video").id == "minimax_h3" and mc.video_engine() == "h3"
-    assert mc.h3_fits(15) and not mc.h3_fits(16)
+    assert mc.h3_fits(10) and not mc.h3_fits(11)
     monkeypatch.setattr(get_settings(), "video_allow_noncommercial", False)
     # H3 switched off: everything falls back to LTX and Wan S2V by itself
     assert mc.default_for("video").id == "ltx23_distilled" and mc.lipsync_engine("h3") == "wan_s2v"
@@ -111,7 +111,7 @@ def test_create_video_defaults_and_audio(client, h3_engine, tmp_path):
     a = upload(client, "a.png", png_bytes(), "image/png").json()
     r = client.post("/api/videos/generate", json={"prompt": "waves", "duration_s": 5}).json()
     assert r["model_resolved"] == "minimax_h3"
-    # past 15 s it stays on H3, in pieces
+    # past 10 s it stays on H3, in pieces
     assert client.post("/api/videos/generate", json={"prompt": "waves", "duration_s": 30}).json()["model_resolved"] \
         == "minimax_h3"
     assert next(m for m in client.get("/api/models?type=video").json() if m["default"])["id"] == "minimax_h3"
@@ -128,38 +128,62 @@ def test_create_video_defaults_and_audio(client, h3_engine, tmp_path):
     assert bad.status_code == 422 and "MiniMax H3" in bad.json()["detail"]
 
 
-def test_a_13_second_shot_is_one_h3_take(h3_engine, tmp_path):
+def test_h3_makes_10_seconds_in_one_go(h3_engine, tmp_path):
     from app import shot_speech
 
-    p = plan_generation("take", "a long walk", {"first_frame_id": "s", "duration_s": 13}, 1, Lookup(tmp_path))
-    assert p.template == "minimax_h3" and p.inputs["out_frames"] == 313  # LTX would have stopped at 257
+    p = plan_generation("take", "a long walk", {"first_frame_id": "s", "duration_s": 10}, 1, Lookup(tmp_path))
+    assert p.template == "minimax_h3" and p.inputs["num_frames"] == 243 and p.inputs["out_frames"] == 241
+    params = {}
+    shot_speech.timing(params, 10.0, allow_long=True)
+    assert "longtake" not in params and params["num_frames"] == 241
+    # 15 s in one go cut to a second shot after 3.5 s (18 Dec), so 13 s is two pieces now
     params = {}
     shot_speech.timing(params, 13.0, allow_long=True)
-    assert "longtake" not in params and params["num_frames"] == 313
-    params = {"lipsync_engine": "ltx"}
-    shot_speech.timing(params, 13.0, allow_long=True)
-    assert params["longtake"] is True  # LTX still needs its long take
+    assert params["longtake"] is True and len(params["chunks"]) == 2
 
 
 def test_long_h3_takes_are_made_in_pieces(h3_engine, tmp_path):
     from app import longtake, shot_speech
 
     chunks = longtake.h3_chunks(40)
-    # 961 frames: three pieces of at most 15 s, each starting on the last frame of the one before
-    assert len(chunks) == 3 and max(c["frames"] for c in chunks) <= 361
+    # 961 frames: five pieces of at most 10 s, each repeating the last 22 frames of the one before
+    assert len(chunks) == 5 and max(c["frames"] for c in chunks) <= 241
     assert chunks[-1]["start_frame"] + chunks[-1]["frames"] == 961
-    assert longtake.is_long(16) and not longtake.is_long(15) and longtake.is_long(11, "ltx")
+    assert all(b["start_frame"] == a["start_frame"] + a["frames"] - 22 for a, b in zip(chunks, chunks[1:]))
+    assert len(longtake.h3_chunks(10)) == 1 and longtake.h3_chunks(10)[0]["frames"] == 241
+    assert longtake.is_long(11) and not longtake.is_long(10) and longtake.is_long(11, "ltx")
 
     p = plan_generation("take_chunk", "he keeps talking", {
-        "engine": "h3", "chunk_idx": 1, "num_frames": 321, "first_image_path": str(tmp_path / "last_0.png"),
+        "engine": "h3", "chunk_idx": 1, "num_frames": 231, "first_image_path": str(tmp_path / "last_0.png"),
         "speech_audio": "/v.wav", "audio_start_s": 15.0, "aspect_ratio": "9:16"}, 1, Lookup(tmp_path))
     assert p.template == "minimax_h3" and set(p.images) == {"first_image", "speech_audio"}
-    assert p.inputs["audio_start_s"] == 15.0 and p.inputs["out_frames"] == 321 and p.inputs["width"] == 768
+    assert p.inputs["audio_start_s"] == 15.0 and p.inputs["out_frames"] == 231 and p.inputs["width"] == 768
 
+    # a lip-synced take keeps the last-frame join: the hand-over was only tried without a voice on top
     params = {"duration_s": 40}
     shot_speech.timing(params, 40.0, allow_long=True)
-    assert params["engine"] == "h3" and params["continuity"] == "i2v" and len(params["chunks"]) == 3
-    assert longtake.estimate(40, engine="h3")["chunks"] == 3
+    assert params["engine"] == "h3" and params["continuity"] == "i2v" and len(params["chunks"]) == 4
+    assert params["context_frames"] == 1
+    assert longtake.estimate(40, engine="h3")["chunks"] == 5
+
+
+def test_a_later_piece_carries_on_from_the_last_22_frames(h3_engine, tmp_path):
+    tail = tmp_path / "tail_0.mp4"
+    p = plan_generation("take_chunk", "he walks on", {
+        "engine": "h3", "chunk_idx": 1, "num_frames": 231, "context_video": str(tail), "context_frames": 22,
+        "last_frame_id": "e", "aspect_ratio": "16:9"}, 1, Lookup(tmp_path))
+    assert set(p.images) == {"context_video", "last_image"} and p.sources["context_frames"] == 22
+    assert p.inputs["prompt"].startswith("One continuous shot that carries straight on")
+    g, _ = build(p.template, {**p.inputs, "context_video": "tail.mp4", "last_image": "e.png"})
+    guide = node(g, "ContextGuide")
+    assert node(g, "Guider")["conditioning"] == [find_node(g, "ContextGuide"), 0]
+    assert guide["image"] == [find_node(g, "ContextScale"), 0] and guide["audio"] == [find_node(g, "ContextVideo"), 2]
+    assert guide["positive"] == [find_node(g, "Positive"), 0] and node(g, "ContextScale")["width"] == 1344
+    assert "first_frame" not in node(g, "Positive")
+    # without one, the guide is gone and the sampler sees the plain conditioning
+    g, _ = build(p.template, {"prompt": "x", "num_frames": 124})
+    assert not titles(g) & {"ContextVideo", "ContextScale", "ContextGuide"}
+    assert node(g, "Guider")["conditioning"] == [find_node(g, "Positive"), 0]
 
 
 def test_a_start_picture_keeps_its_person_and_place(tmp_path):

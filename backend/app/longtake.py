@@ -32,7 +32,10 @@ log = logging.getLogger("mixai.longtake")
 
 FPS = 24.0
 SINGLE_MAX_FRAMES = sb.MAX_TAKE_FRAMES  # 257: one LTX pass
-H3_CHUNK_FRAMES = 361  # 15 s: the most MiniMax H3 makes in one go
+H3_CHUNK_FRAMES = 241  # 10 s (mc.H3_MAX_S): longer H3 pieces tend to cut to a second shot
+# each H3 piece after the first is handed the last 22 frames (and their sound) of the one before, as LTX is;
+# the 30 s join trial (18 Dec) showed no jump at the seam. 22 = 17 + 5, a length H3 takes
+H3_CONTEXT_FRAMES = 22
 H3_GPU_S_PER_OUTPUT_S = 100.0  # 5 s at 1 MP took 518 s on the server (17 Dec)
 MAX_FADE_S = 2.0
 # contract figure: ~6 GPU-s per output second, plus a model (re)load when something else ran in between
@@ -54,8 +57,8 @@ def chunk_max_s() -> float:
 
 
 def engine_of(engine: str | None = None) -> str:
-    """Which model the pieces run on: "h3" (pieces of up to 15 s, each starting from the last frame of the one
-    before) or "ltx" (pieces of up to 257 frames continued on LTX's extend graph). VIDEO_ENGINE picks it."""
+    """Which model the pieces run on: "h3" (pieces of up to 10 s) or "ltx" (pieces of up to 257 frames
+    continued on LTX's extend graph). VIDEO_ENGINE picks it."""
     return engine or mc.video_engine()
 
 
@@ -132,8 +135,20 @@ def measured_rate(db: Session, workspace_id: str | None = None, engine: str = "l
     return sum(rates) / len(rates) if rates else None
 
 
-def h3_chunks(duration_s: float) -> list[dict]:
-    return plan_chunks(duration_s, chunk_s=H3_CHUNK_FRAMES / FPS, overlap=1, max_frames=H3_CHUNK_FRAMES)
+def h3_chunks(duration_s: float, overlap: int = H3_CONTEXT_FRAMES) -> list[dict]:
+    """Like plan_chunks, but H3 renders 17n+5 and the graph cuts back to any count, so pieces needn't be 8n+1."""
+    total = frames_for(float(duration_s), FPS)
+    n = 1 if total <= H3_CHUNK_FRAMES else math.ceil((total - overlap) / (H3_CHUNK_FRAMES - overlap))
+    if n == 1:
+        overlap = 0
+    base, extra = divmod(total - overlap, n)
+    chunks, start = [], 0
+    for i in range(n):
+        frames = overlap + base + (1 if i < extra else 0)
+        chunks.append({"idx": i, "start_frame": start, "frames": frames, "t_start": round(start / FPS, 3),
+                       "t_end": round((start + frames - 1) / FPS, 3), "status": "pending"})
+        start += frames - overlap
+    return chunks
 
 
 def estimate(duration_s: float, rate: float | None = None, engine: str | None = None) -> dict:
@@ -150,21 +165,23 @@ def estimate(duration_s: float, rate: float | None = None, engine: str | None = 
         "frames_total": frames_total,
         "duration_s": round((frames_total - 1) / FPS, 3),
         "long_take": len(chunks) > 1,
-        "method": ("i2v" if h3 else method()) if len(chunks) > 1 else "single",
+        "method": ("context" if h3 else method()) if len(chunks) > 1 else "single",
         "est_gpu_s": round(gpu),
         "est_wall_s": round(wall),
         "rate_gpu_s_per_output_s": round(rate, 2),
     }
 
 
-def init_params(params: dict, engine: str | None = None) -> dict:
+def init_params(params: dict, engine: str | None = None, *, speech: bool = False) -> dict:
     """Turn ordinary take params into a long-take plan (called from prepare_shot_generation)."""
     duration = float(params["duration_s"])
     if engine_of(engine) == "h3":
-        # H3 has no extend graph: each piece starts on the last frame of the one before, and the voice
-        # (if any) is cut to each piece's window, so lip sync carries across the joins
-        params.update(longtake=True, engine="h3", num_frames=frames_for(duration, FPS), continuity="i2v",
-                      context_frames=1, chunks=h3_chunks(duration), assembly={"status": "pending"})
+        # a lip-synced take still starts each piece on the last frame and hears its own window of the voice:
+        # the 22-frame hand-over was only tried without a voice track pinned on top
+        # TODO: try the hand-over with speech too, then drop this branch
+        how, overlap = ("i2v", 1) if speech else ("context", H3_CONTEXT_FRAMES)
+        params.update(longtake=True, engine="h3", num_frames=frames_for(duration, FPS), continuity=how,
+                      context_frames=overlap, chunks=h3_chunks(duration, overlap), assembly={"status": "pending"})
         return params
     how = method()
     chunks = plan_chunks(duration, overlap=context_frames(how))

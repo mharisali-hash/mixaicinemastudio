@@ -364,9 +364,9 @@ def generate_video(
     = None,
     quality: Annotated[Literal["standard", "hq"] | None, Field(description="hq is slower")] = None,
     model: Annotated[Literal["ltx23_distilled", "ltx23_hq", "wan22_t2v", "minimax_h3"] | None,
-                     Field(description="Empty: the server's default (MiniMax H3 up to 15 s while testing, else "
-                                       "LTX-2.3). minimax_h3 is the best quality with sound, up to 15 s and several "
-                                       "minutes a clip; wan22_t2v is text only, 5 s, silent")] = None,
+                     Field(description="Empty: the server's default (MiniMax H3 while testing, else "
+                                       "LTX-2.3). minimax_h3 is the best quality with sound, longer than 10 s in "
+                                       "joined pieces, several minutes a clip; wan22_t2v is text only, 5 s, silent")] = None,
     seed: Annotated[int | None, Field(ge=0, le=2**31 - 1)] = None,
     part_of: Annotated[str | None, Field(max_length=80, description=PART_OF)] = None,
 ) -> dict:
