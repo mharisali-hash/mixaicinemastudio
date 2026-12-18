@@ -54,6 +54,23 @@ def cuda_libs_on_path() -> None:
         os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
+def free_comfy() -> None:
+    # ComfyUI keeps its models on the card (17 GB of 20 on the first try): ask both to let go, as
+    # app/venv_runner.py does before Seed-VC. The app loads them again when it next needs them
+    import json
+    import urllib.request
+
+    for url in os.environ.get("COMFY_FREE_URLS", "http://127.0.0.1:8188,http://127.0.0.1:8189").split(","):
+        req = urllib.request.Request(f"{url}/free", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"unload_models": True, "free_memory": True}).encode())
+        try:
+            urllib.request.urlopen(req, timeout=20).read()
+            print(f"asked {url} to free its GPU memory")
+        except OSError as e:
+            print(f"{url}/free failed ({e}); carrying on")
+    time.sleep(3)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--steps", type=int, default=30, help="20 fast, 30 balanced, 50 quality")
@@ -61,6 +78,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--only", help="comma list of garment or person names")
     ap.add_argument("--gpu", default=os.environ.get("GPU", "1"))
+    ap.add_argument("--no-free", action="store_true", help="don't ask ComfyUI to unload its models first")
     ap.add_argument("--keep-segmentation", action="store_true", help="segmentation_free=False")
     args = ap.parse_args()
 
@@ -73,6 +91,8 @@ def main() -> None:
 
     only = set(args.only.split(",")) if args.only else None
     OUT.mkdir(parents=True, exist_ok=True)
+    if not args.no_free:
+        free_comfy()
     t = time.time()
     pipe = TryOnPipeline(weights_dir=str(SRC / "weights"))
     print(f"loaded in {time.time() - t:.0f} s")

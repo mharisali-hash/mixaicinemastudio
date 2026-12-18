@@ -58,6 +58,12 @@ gpu="${GPU:-$(envval AUDIO_GPU_VIDEO)}"
 gpu="${gpu:-1}"
 
 echo "==> test try-on on GPU $gpu (FASHN's example pictures)"
+# ComfyUI keeps its models on the card; ask both to let go first (the app reloads them when needed)
+for url in http://127.0.0.1:8188 http://127.0.0.1:8189; do
+  curl -fsS -m 20 -X POST -H 'Content-Type: application/json' -d '{"unload_models":true,"free_memory":true}' "$url/free" >/dev/null \
+    && echo "    asked $url to free its GPU memory" || echo "    $url/free failed; carrying on"
+done
+sleep 3
 out="${TRIAL_DIR:-/data/apps/ComfyUI/output/mixai-trial}/tryon/fashn-example"
 mkdir -p "$out"
 start=$(date +%s)
