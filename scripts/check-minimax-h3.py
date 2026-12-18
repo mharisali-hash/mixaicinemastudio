@@ -16,6 +16,7 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-minimax-h3.py download --lite       # h3lite's W4A8 model (Kijai, Hugging Face), ~12.5 GB
     python3 scripts/check-minimax-h3.py compare [--first a.png]  # same 768p clip: now / sparse attention / W4A8
     python3 scripts/check-minimax-h3.py join --first a.png     # 30 s in two pieces: last frame vs last 22 frames
+    python3 scripts/check-minimax-h3.py anchor --first a.png   # picture as first frame vs also as guide; context retry
 
 `time` builds the official ComfyUI benchmark workflow (scripts/h3_trial_graph.json, from Comfy-Org/workflow_templates)
 with the files that are installed, queues it, and reports wall time, peak VRAM and the output file. Paste it back.
@@ -623,14 +624,77 @@ def join(args: list[str]) -> int:
     print(f"Watch {work}/H3_join_lastframe.mp4 and H3_join_context.mp4 around the 15 s mark.")
     return 0
 
+# `anchor` checks the two problems piece 1 of `join` showed:
+#   plain / guide: 10 s from the picture, same seed, with the picture only as first frame (what the app does for
+#   image-to-video now) and with the picture also pinned as a guide (what the app already does for lip sync)
+#   context: piece 2 handed piece 1's last 22 frames again, 13.5 s long so the extra frames fit in 20 GB
+
+def sizes(args: list[str], pic: str) -> tuple[int, int]:
+    return {"16:9": (1344, 768), "9:16": (768, 1344), "1:1": (1024, 1024), "4:3": (1152, 864),
+            "3:4": (864, 1152)}[opt(args, "--aspect") or picture_aspect(pic)]
+
+
+def anchor(args: list[str]) -> int:
+    url = opt(args, "--url", comfy_urls()[0]).rstrip("/")
+    pic = opt(args, "--first")
+    if not pic or not Path(pic).is_file():
+        sys.exit("anchor needs --first picture.png")
+    prompt = opt(args, "--prompt", "The person talks warmly to the camera, small natural head movements, "
+                                   "then smiles and looks around the room. Audio: their voice, soft room tone.")
+    w, h = sizes(args, pic)
+    work = comfy_root() / "output" / "mixai-trial"
+    base = trial_graph(url, ["i2v", "--mp", "1.0", "--steps", "4", "--seconds", "10"])
+    base["140:131"]["inputs"].update(width=w, height=h)
+    base.pop("115")
+    rows = []
+    for name in ("plain", "guide"):
+        print(f"\n=== {name}: 10 s from your picture ===")
+        g = piece(url, base, f"{KEEP} {prompt}", first=pic)
+        if name == "guide":
+            g["992"] = {"class_type": "MiniMaxH3AddGuide", "inputs": {
+                "positive": ["140:131", 0], "latent": ["140:131", 1], "vae": ["140:119", 0],
+                "audio_vae": ["140:120", 0], "image": ["990", 0], "frame_idx": 0}}
+            g["140:126"]["inputs"]["conditioning"] = ["992", 0]
+        g["92"]["inputs"]["filename_prefix"] = f"mixai-trial/H3_anchor_{name}"
+        rows.append((name, run(url, g)))
+
+    p1, tail = work / "H3_join_piece1_00001_.mp4", work / "H3_join_tail.mp4"
+    if p1.is_file() and tail.is_file():
+        print("\n=== context again, piece 2 at 13.5 s ===")
+        b2 = trial_graph(url, ["i2v", "--mp", "1.0", "--steps", "4", "--seconds", "13.5"])
+        b2["140:131"]["inputs"].update(width=w, height=h)
+        b2.pop("115")
+        g = piece(url, b2, "One continuous shot that carries straight on from the given frames: same person, "
+                           f"same place, same light, no cuts. {prompt}", tail=str(tail))
+        g["92"]["inputs"]["filename_prefix"] = "mixai-trial/H3_join_piece2_context"
+        r = run(url, g)
+        rows.append(("context", r))
+        if r["ok"]:
+            p2 = comfy_root() / "output" / next(o for o in r["outputs"] if o.endswith(".mp4")).lstrip("/")
+            joined = work / "H3_join_context.mp4"
+            ffmpeg("-i", str(p1), "-i", str(p2), "-filter_complex",
+                   f"[1:v]trim=start_frame={TAIL},setpts=PTS-STARTPTS[v2];[1:a]atrim=start={TAIL / 24:.4f},"
+                   f"asetpts=PTS-STARTPTS[a2];[0:v][0:a][v2][a2]concat=n=2:v=1:a=1[v][a]",
+                   "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+                   "-c:a", "aac", str(joined))
+            print(f"Joined: {joined}  (the join is at about 15 s)")
+    else:
+        print(f"\nSkipping context: {p1.name} or {tail.name} isn't in {work}")
+    print("\nSummary:")
+    for name, r in rows:
+        print(f"  {name:8} {'ok' if r['ok'] else 'FAILED':6} {r['took']:6.0f} s")
+    return 0
+
 
 def main() -> int:
     cmd, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("check", [])
     return {"check": lambda: check(),
             "download": lambda: download_lite(rest) if "--lite" in rest else download(rest),
-            "time": lambda: time_run(rest), "compare": lambda: compare(rest), "join": lambda: join(rest)}.get(
+            "time": lambda: time_run(rest), "compare": lambda: compare(rest), "join": lambda: join(rest),
+            "anchor": lambda: anchor(rest)}.get(
         cmd, lambda: sys.exit(__doc__))()
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)  # so a log file fills as it goes
     sys.exit(main())
