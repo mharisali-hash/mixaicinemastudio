@@ -16,6 +16,8 @@ SRC="${FASHN_VTON_REPO:-/data/apps/fashn-vton-1.5}"
 REF="${FASHN_VTON_REF:-main}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# sudo resets PATH, and install-server.sh puts uv in ~/.local/bin
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 command -v uv >/dev/null || { echo "uv is missing (scripts/install-server.sh installs it)"; exit 1; }
 command -v git >/dev/null || { echo "git is missing"; exit 1; }
 
