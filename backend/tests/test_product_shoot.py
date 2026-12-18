@@ -36,6 +36,7 @@ def test_options_lists_everything_the_page_needs(client):
     assert o["video_lengths"] == [5, 8, 10] and len(o["camera_moves"]) == 8
     assert {"daraz", "amazon", "instagram", "whatsapp", "shopify"} <= {m["id"] for m in o["marketplaces"]}
     assert len(o["wear"]) == 12 and "packaging" in o
+    assert o["folder_id"] == client.get("/api/product-shoot/options").json()["folder_id"]
     # nothing see-through or underwear among the things we put on people
     assert not any(w in " ".join(x["label"].lower() for x in o["wear"]) for w in ("lingerie", "swim", "bikini"))
 

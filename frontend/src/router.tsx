@@ -83,6 +83,10 @@ export const shellRoutes: RouteObject[] = [
     const { AdCampaignPage } = await import('@/features/image/ads/AdCampaignPage')
     return <AdCampaignPage />
   }),
+  page('image/product-shoot', async () => {
+    const { ProductShootPage } = await import('@/features/image/productshoot/ProductShootPage')
+    return <ProductShootPage />
+  }),
   page('image/img2img', async () => {
     const { Img2ImgPage } = await import('@/features/image/Img2ImgPage')
     return <Img2ImgPage />

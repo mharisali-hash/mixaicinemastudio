@@ -155,8 +155,10 @@ def _batch(out: dict) -> dict:
 # ---------------------------------------------------------------- options and products
 
 @router.get("/options")
-def options():
-    return {**rc.options(), "packaging": list(ps.PACKAGING), "takes": {"min": 1, "max": 4}}
+def options(db: Session = Depends(get_db), cur: CurrentUser = Depends(get_current_user)):
+    folder = ps.results_folder(db, cur.workspace_id)
+    db.commit()
+    return {**rc.options(), "packaging": list(ps.PACKAGING), "takes": {"min": 1, "max": 4}, "folder_id": folder}
 
 
 @router.get("/products")
