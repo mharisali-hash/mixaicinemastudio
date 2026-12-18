@@ -16,7 +16,7 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-minimax-h3.py download --lite       # h3lite's W4A8 model (Kijai, Hugging Face), ~12.5 GB
     python3 scripts/check-minimax-h3.py compare [--first a.png]  # same 768p clip: now / sparse attention / W4A8
     python3 scripts/check-minimax-h3.py join --first a.png     # 30 s in two pieces: last frame vs last 22 frames
-    python3 scripts/check-minimax-h3.py anchor --first a.png   # picture as first frame vs also as guide; context retry
+    python3 scripts/check-minimax-h3.py anchor --first a.png [--seconds 15] [--no-context]  # first frame only vs also as guide
 
 `time` builds the official ComfyUI benchmark workflow (scripts/h3_trial_graph.json, from Comfy-Org/workflow_templates)
 with the files that are installed, queues it, and reports wall time, peak VRAM and the output file. Paste it back.
@@ -643,23 +643,26 @@ def anchor(args: list[str]) -> int:
                                    "then smiles and looks around the room. Audio: their voice, soft room tone.")
     w, h = sizes(args, pic)
     work = comfy_root() / "output" / "mixai-trial"
-    base = trial_graph(url, ["i2v", "--mp", "1.0", "--steps", "4", "--seconds", "10"])
+    secs = opt(args, "--seconds", "10")
+    base = trial_graph(url, ["i2v", "--mp", "1.0", "--steps", "4", "--seconds", secs])
     base["140:131"]["inputs"].update(width=w, height=h)
     base.pop("115")
     rows = []
     for name in ("plain", "guide"):
-        print(f"\n=== {name}: 10 s from your picture ===")
+        print(f"\n=== {name}: {secs} s from your picture ===")
         g = piece(url, base, f"{KEEP} {prompt}", first=pic)
         if name == "guide":
             g["992"] = {"class_type": "MiniMaxH3AddGuide", "inputs": {
                 "positive": ["140:131", 0], "latent": ["140:131", 1], "vae": ["140:119", 0],
                 "audio_vae": ["140:120", 0], "image": ["990", 0], "frame_idx": 0}}
             g["140:126"]["inputs"]["conditioning"] = ["992", 0]
-        g["92"]["inputs"]["filename_prefix"] = f"mixai-trial/H3_anchor_{name}"
+        g["92"]["inputs"]["filename_prefix"] = f"mixai-trial/H3_anchor{secs}_{name}"
         rows.append((name, run(url, g)))
 
     p1, tail = work / "H3_join_piece1_00001_.mp4", work / "H3_join_tail.mp4"
-    if p1.is_file() and tail.is_file():
+    if "--no-context" in args:
+        pass
+    elif p1.is_file() and tail.is_file():
         print("\n=== context again, piece 2 at 13.5 s ===")
         b2 = trial_graph(url, ["i2v", "--mp", "1.0", "--steps", "4", "--seconds", "13.5"])
         b2["140:131"]["inputs"].update(width=w, height=h)
