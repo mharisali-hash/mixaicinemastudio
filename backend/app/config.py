@@ -166,13 +166,13 @@ class Settings(BaseSettings):
     # 3+ quoted English lines: Ideogram draws blank banners and the app sets the words (app.ideogram_text).
     # auto | off
     ideogram_exact_text: str = "auto"
-    # what lip-syncs a speaking take: h3 (MiniMax H3 with the voice pinned from the first frame, the default since
-    # 17 Dec), wan_s2v (Wan 2.2 S2V) or ltx (LTX-2.3 audio-to-video, whose mouths often stayed still while the
-    # voice ran). h3 falls back to wan_s2v while H3 is switched off
-    film_lipsync_engine: str = "h3"
-    # h3: MiniMax H3 is the default for every clip and take (owner, 17 Dec, for testing), longer ones in 10 s
-    # pieces; H3 switched off uses LTX-2.3. ltx: as before H3
-    video_engine: str = "h3"
+    # what lip-syncs a speaking take: wan_s2v (Wan 2.2 S2V, the default), h3 (MiniMax H3 with the voice pinned
+    # from the first frame) or ltx (LTX-2.3 audio-to-video, whose mouths often stayed still while the voice ran).
+    # h3 falls back to wan_s2v while H3 is switched off
+    film_lipsync_engine: str = "wan_s2v"
+    # ltx: LTX-2.3 for every clip (owner put it back as the default on 18 Dec). h3: MiniMax H3 for every clip and
+    # take, longer ones in 10 s pieces; H3 switched off uses LTX-2.3
+    video_engine: str = "ltx"
     # Wan S2V sampling: fast = the 4-step lightx2v LoRA (soft faces, waxy teeth, smeared hands); full = no LoRA
     # at Wan's own shift 3 / cfg 4.5, 20 steps, about ten times slower. A test clip can ask for either
     wan_s2v_finish: str = "fast"
