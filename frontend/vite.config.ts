@@ -15,6 +15,9 @@ export default defineConfig({
   build: {
     // desktop workstation app; the main chunk is mostly React + Radix and loads once
     chunkSizeWarningLimit: 700,
+    // keep the last build's chunks: a tab opened before a deploy still finds the files it asks for.
+    // install-server.sh prunes anything older than two weeks
+    emptyOutDir: false,
   },
   server: {
     port: 5173,

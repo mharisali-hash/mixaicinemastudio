@@ -7,6 +7,7 @@ import { AppShell } from '@/components/shell/AppShell'
 import { ProjectsPage } from '@/features/projects/ProjectsPage'
 import { NotFound } from '@/features/stages/NotFound'
 import { MovedEpisode } from '@/features/podcast/MovedEpisode'
+import { RouteError } from '@/features/stages/RouteError'
 
 const page = (path: string, load: () => Promise<React.ReactElement>): RouteObject => ({
   path,
@@ -408,7 +409,8 @@ const routes: RouteObject[] = [
   { path: '/about', lazy: async () => ({ Component: (await import('@/features/landing/AboutPage')).AboutPage }) },
   {
     element: <RequireAuth />,
-    children: [{ element: <AppShell />, children: shellRoutes }],
+    // the inner catch-all keeps the rail on screen when one page fails to load
+    children: [{ element: <AppShell />, children: [{ errorElement: <RouteError />, children: shellRoutes }] }],
   },
 ]
 
@@ -422,4 +424,4 @@ if (import.meta.env.DEV) {
 
 routes.push({ path: '*', element: <NotFound /> })
 
-export const router = createBrowserRouter(routes)
+export const router = createBrowserRouter([{ errorElement: <RouteError />, children: routes }])

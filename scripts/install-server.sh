@@ -99,6 +99,9 @@ say "Installing backend (Python 3.12 venv via uv)"
 
 say "Building frontend"
 (cd "$APP_DIR/frontend" && npm ci --no-audit --no-fund && npm run build)
+# old chunks stay for tabs opened before this update (vite emptyOutDir off); a fresh build touches every
+# current file, so anything untouched for two weeks belongs to no live tab
+find "$APP_DIR/frontend/dist/assets" -type f -mtime +14 -delete 2>/dev/null || true
 
 # --- animated captions and titles (app.overlays) --------------------------------
 # HyperFrames (Apache-2.0) draws them in a headless Chrome. It needs Node 22+; without it the app keeps the
