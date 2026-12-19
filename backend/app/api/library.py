@@ -999,8 +999,8 @@ def dashboard(db: Session = Depends(get_db), cur: CurrentUser = Depends(get_curr
     projects = db.scalars(select(Project).where(Project.workspace_id == ws, Project.authoring_mode != "podcast",
                                                 *vis.where(Project, want))
                           .order_by(Project.updated_at.desc()).limit(6)).all()
-    videos, _ = lib.list_media(db, ws, kind="video", include_project=True, limit=6, want=want)
-    images, _ = lib.list_media(db, ws, kind="image", limit=8, want=want)
+    videos, _ = lib.list_media(db, ws, kind="video", include_project=True, limit=6, want=want, ready_only=True)
+    images, _ = lib.list_media(db, ws, kind="image", limit=8, want=want, ready_only=True)
     org.annotate(db, ws, cur.id, videos + images)
     running = db.scalars(select(Job).where(Job.workspace_id == ws, Job.status.in_(("queued", "running")),
                                            *vis.where(Job, want))

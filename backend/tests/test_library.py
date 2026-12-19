@@ -436,11 +436,13 @@ def test_dashboard(client, project, fast_driver):
     _make_render(project["id"], "Full film")
     d = client.get("/api/dashboard").json()
     assert [p["id"] for p in d["recent_projects"]] == [project["id"]]
-    assert len(d["recent_images"]) == 3 and len(d["recent_videos"]) == 1
+    # the ferns are still queued: only the upload counts as a recent image until they finish
+    assert len(d["recent_images"]) == 1 and len(d["recent_videos"]) == 1
     # both ferns come from one batch job
     assert len(d["running_jobs"]) == 1 and d["quick_recent"] == []
     _run_all(fast_driver)
-    assert client.get("/api/dashboard").json()["running_jobs"] == []
+    d = client.get("/api/dashboard").json()
+    assert d["running_jobs"] == [] and len(d["recent_images"]) == 3
 
 
 def test_media_events(client, fast_driver):

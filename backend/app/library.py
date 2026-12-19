@@ -309,7 +309,7 @@ def list_media(db: Session, workspace_id: str, *, kind: str | None = None, origi
                q: str | None = None, tag: str | None = None, project_id: str | None = None,
                include_project: bool = False, limit: int = 40, cursor: str | None = None,
                scope: Scope | None = None, want: bool | None = None, home: str | None = None,
-               include_home: list[str] | None = None) -> tuple[list[MediaItemOut], str | None]:
+               include_home: list[str] | None = None, ready_only: bool = False) -> tuple[list[MediaItemOut], str | None]:
     """`want` is app.visibility.wanted(): False keeps API-made rows out of the studio's own Library.
 
     Working parts of a studio (home set, contract v37) are left out unless asked for: `home` lists only
@@ -338,6 +338,11 @@ def list_media(db: Session, workspace_id: str, *, kind: str | None = None, origi
             stmt = stmt.where(MediaItem.home.is_(None))
         if project_id:
             stmt = stmt.where(MediaItem.project_id == project_id)
+        if ready_only:
+            # Home's "recent" strips: a bulk run queues hundreds, which pushed every finished picture off
+            done = select(Generation.id).where(Generation.id == MediaItem.generation_id,
+                                               Generation.status.in_(FINISHED)).exists()
+            stmt = stmt.where(or_(MediaItem.generation_id.is_(None), done))
         if scope is not None and scope.folder_id:
             stmt = stmt.where(MediaItem.folder_id == scope.folder_id)
         if scope is not None and scope.media_ids is not None:
