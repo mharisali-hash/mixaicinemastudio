@@ -101,9 +101,13 @@ def current_many(db: Session, user_ids: list[str], now: datetime | None = None) 
 def expire_due(db: Session, now: datetime | None = None) -> int:
     """Mark active subscriptions whose end has passed as expired; their users drop back to Free."""
     now = now or utcnow()
-    res = db.execute(update(Subscription)
-                     .where(Subscription.status == "active", Subscription.ends_at.is_not(None),
-                            Subscription.ends_at <= now)
+    due = (Subscription.status == "active", Subscription.ends_at.is_not(None), Subscription.ends_at <= now)
+    # look before writing: an UPDATE takes SQLite's write lock even when it matches nothing, and the callers
+    # (GET /account/usage on every page) then held it through slow reads. 19 Dec: 153 s, the whole site stalled
+    ids = db.scalars(select(Subscription.id).where(*due)).all()
+    if not ids:
+        return 0
+    res = db.execute(update(Subscription).where(Subscription.id.in_(ids), *due)
                      .values(status="expired", updated_at=now)
                      .execution_options(synchronize_session=False))
     return res.rowcount or 0

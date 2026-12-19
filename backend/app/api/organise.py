@@ -217,6 +217,10 @@ def media_batch(body: BatchIn, db: Session = Depends(get_db), cur: CurrentUser =
     project_only = "Project results are changed inside their project"
 
     if body.action == "delete":
+        # every check before the first delete: SQLite's write lock is held from that delete until the commit,
+        # and in_use reads the whole queue (19 Dec live: 31 s with a bulk run queued, other writers failed)
+        live = lib.live_params(db, cur.workspace_id)
+        busy = {r.ref for r in found if r.standalone and lib.in_use(db, r.item, live)}
         gone = []
         for r in found:
             if not r.standalone and r.gen is not None and r.gen.kind == "render":
@@ -227,7 +231,7 @@ def media_batch(body: BatchIn, db: Session = Depends(get_db), cur: CurrentUser =
             if not r.standalone:
                 out.skipped.append({"ref": r.ref, "reason": project_only})
                 continue
-            if lib.in_use(db, r.item):
+            if r.ref in busy:
                 out.skipped.append({"ref": r.ref, "reason": lib.IN_USE})
                 continue
             lib.delete_item(db, r.item)

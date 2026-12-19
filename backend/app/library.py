@@ -418,17 +418,24 @@ def touch(item: MediaItem) -> None:
 IN_USE = "Something still being made uses this picture. Delete it once that has finished, or cancel it first"
 
 
-def in_use(db: Session, item: MediaItem) -> bool:
+def live_params(db: Session, workspace_id: str) -> list[tuple[str | None, str]]:
+    """(target_id, params as text) of every queued or running job in the workspace. A bulk run queues thousands,
+    so a batch delete reads this once, before it writes anything."""
+    rows = db.execute(select(Generation.target_id, Generation.params).join(Job, Job.generation_id == Generation.id)
+                      .where(Job.workspace_id == workspace_id, Job.status.in_(("queued", "running"))))
+    return [(t, json.dumps(p or {})) for t, p in rows]
+
+
+def in_use(db: Session, item: MediaItem, live: list[tuple[str | None, str]] | None = None) -> bool:
     """True while a queued or running job was made from one of this item's versions (an edit, a video from a
     picture). Deleting it then made those jobs fail with "referenced generation doesn't exist"."""
     ids = set(db.scalars(select(Generation.id).where(Generation.target_type == "media",
                                                      Generation.target_id == item.id)))
     if not ids:
         return False
-    live = db.scalars(select(Generation.params).join(Job, Job.generation_id == Generation.id).where(
-        Job.workspace_id == item.workspace_id, Job.status.in_(("queued", "running")),
-        Generation.target_id != item.id))
-    return any(i in json.dumps(p or {}) for p in live for i in ids)
+    if live is None:
+        live = live_params(db, item.workspace_id)
+    return any(i in text for target, text in live if target != item.id for i in ids)
 
 
 def delete_item(db: Session, item: MediaItem) -> None:

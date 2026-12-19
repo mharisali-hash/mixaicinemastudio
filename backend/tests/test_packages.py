@@ -456,3 +456,20 @@ def test_panel_is_hidden_from_everyone_else(anon, ben):
     assert anon.get("/api/account/usage").status_code == 401
     with SessionLocal() as db:
         assert db.get(User, uid).is_admin is False
+
+
+def test_nothing_to_expire_takes_no_write_lock():
+    # 19 Dec live: /account/usage ran expire_due's UPDATE on every page and SQLite held the write lock through
+    # the slow usage reads after it (153 s); workers and heartbeats failed with "database is locked"
+    import sqlite3
+
+    from app.db import engine
+
+    with SessionLocal() as db:
+        assert pk.expire_due(db) == 0
+        other = sqlite3.connect(engine.url.database, timeout=0.5, isolation_level=None)
+        try:
+            other.execute("BEGIN IMMEDIATE")  # raises "database is locked" if db still holds the lock
+            other.execute("ROLLBACK")
+        finally:
+            other.close()
