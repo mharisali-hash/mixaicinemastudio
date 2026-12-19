@@ -425,7 +425,7 @@ class Generation(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     parent_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("generation.id", ondelete="SET NULL"), nullable=True
+        String(36), ForeignKey("generation.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # not an FK: job.generation_id already points this way and SQLite dislikes cycles
     job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -454,7 +454,7 @@ class Job(Base):
         String(36), ForeignKey("project.id", ondelete="CASCADE"), index=True, nullable=True
     )
     generation_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("generation.id", ondelete="SET NULL"), nullable=True
+        String(36), ForeignKey("generation.id", ondelete="SET NULL"), nullable=True, index=True
     )
     gpu: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # image | video | general (app.lanes); set on insert by _classify_new_jobs, read by lane workers
@@ -475,7 +475,8 @@ class UsageLedger(Base):
     id: Mapped[str] = _id()
     workspace_id: Mapped[str] = _ws()
     user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
-    job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("job.id", ondelete="SET NULL"), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("job.id", ondelete="SET NULL"), nullable=True,
+                                               index=True)
     gpu_seconds: Mapped[float] = mapped_column(Float, default=0.0)
     kind: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -503,7 +504,8 @@ class Suggestion(Base):
     proposed_text: Mapped[str] = mapped_column(Text, default="")
     action: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="pending")
-    job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("job.id", ondelete="SET NULL"), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("job.id", ondelete="SET NULL"), nullable=True,
+                                               index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
