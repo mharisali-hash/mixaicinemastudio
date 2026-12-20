@@ -2,7 +2,7 @@
 import { request } from '@/lib/api'
 import type { Job, MediaItem } from '@/lib/types'
 
-export type ShootTab = 'photos' | 'videos' | 'model' | 'more'
+export type ShootTab = 'new' | 'photos' | 'videos' | 'model' | 'more'
 export type ShootMode = 'exact' | 'free' | 'packshot'
 export type ShootAspect = '1:1' | '4:5' | '3:4' | '9:16' | '16:9'
 
@@ -28,6 +28,33 @@ export interface ShootOptions {
   views: Labelled[]
   packaging: string[]
   folder_id: string
+  new_product?: NewProductOptions
+}
+
+export interface NewProductOptions {
+  feels: (Labelled & { colours: string[] })[]
+  layouts: Labelled[]
+  packs: Labelled[]
+  show: string[]
+}
+
+export interface LogoForm {
+  name: string
+  what?: string
+  tagline?: string
+  feel: string
+  palette: string[]
+}
+
+export interface PacksForm {
+  kit_id: string
+  product_id?: string
+  what?: string
+  weight?: string
+  line?: string
+  kinds: string[]
+  show: 'beside' | 'spilling' | 'pack_only'
+  takes: number
 }
 
 export interface Product {
@@ -151,6 +178,14 @@ export const shootApi = {
     request<ShootBatch & { packshots: MediaItem[] }>('POST', `${base}/listing-set`, body),
   callouts: (body: { image_id: string; notes: { text: string; x: number; y: number }[]; language?: string; theme: 'light' | 'dark' }) =>
     request<MediaItem>('POST', `${base}/callouts`, body),
+  drafts: () => request<MediaItem[]>('GET', `${base}/new`),
+  newProduct: (body: { what: string; look?: string; count: number }) => request<ShootBatch>('POST', `${base}/new`, body),
+  logos: () => request<MediaItem[]>('GET', `${base}/logos`),
+  exactLogos: (body: LogoForm) => request<MediaItem[]>('POST', `${base}/logos/exact`, body),
+  designedLogos: (body: LogoForm & { count: number }) => request<ShootBatch>('POST', `${base}/logos/designed`, body),
+  saveBrand: (body: LogoForm & { logo_id: string; kit_id?: string }) => request<{ kit_id: string; logo_id: string }>('POST', `${base}/brand`, body),
+  packs: (kitId: string) => request<MediaItem[]>('GET', `${base}/packs?kit_id=${encodeURIComponent(kitId)}`),
+  makePacks: (body: PacksForm) => request<ShootBatch>('POST', `${base}/packs`, body),
   looks: () => request<SavedLook[]>('GET', `${base}/looks`),
   saveLook: (body: { name: string; recipe: Partial<PhotoForm>; from_media_id?: string }) => request<SavedLook>('POST', `${base}/looks`, body),
   removeLook: (id: string) => request<void>('DELETE', `${base}/looks/${id}`),

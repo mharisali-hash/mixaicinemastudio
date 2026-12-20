@@ -14,6 +14,7 @@ from app import library as lib
 from app.config import get_settings
 from app.db import get_db
 from app.models import ProductLook, new_id
+from app.product_shoot import branding as bp
 from app.product_shoot import compose
 from app.product_shoot import recipes as rc
 from app.product_shoot import service as ps
@@ -123,6 +124,45 @@ class PackagingIn(BaseModel):
     aspect: Literal["1:1", "16:9", "9:16", "4:3", "3:4"] = "1:1"
 
 
+class NewProductIn(BaseModel):
+    what: str = Field(min_length=1, max_length=200, description="What the product is, e.g. golden jaggery cubes")
+    look: str | None = Field(None, max_length=200, description="Anything about how it should look")
+    count: int = Field(4, ge=1, le=4)
+    seed: int | None = None
+
+
+class LogoIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    what: str | None = Field(None, max_length=60, description="What the brand sells; goes round the seal")
+    tagline: str | None = Field(None, max_length=60)
+    feel: str = Field("natural", max_length=20)
+    palette: list[str] = Field(default_factory=list, max_length=3)
+    count: int = Field(3, ge=1, le=4)
+    seed: int | None = None
+
+
+class BrandSaveIn(BaseModel):
+    logo_id: str = Id
+    name: str = Field(min_length=1, max_length=40)
+    tagline: str | None = Field(None, max_length=60)
+    feel: str = Field("natural", max_length=20)
+    palette: list[str] = Field(default_factory=list, max_length=3)
+    kit_id: str | None = Field(None, max_length=60, description="Put the logo into this kit instead of a new one")
+
+
+class PacksIn(BaseModel):
+    kit_id: str = Id
+    product_id: str | None = Field(None, max_length=60, description="A picture of the product to show with the pack")
+    what: str | None = Field(None, max_length=50, description="What it is, printed under the logo")
+    weight: str | None = Field(None, max_length=20)
+    line: str | None = Field(None, max_length=50)
+    kinds: list[str] = Field(min_length=1, max_length=7)
+    show: Literal["beside", "spilling", "pack_only"] = "beside"
+    aspect: Literal["1:1", "4:3", "3:4"] = "1:1"
+    takes: int = Field(1, ge=1, le=2)
+    seed: int | None = None
+
+
 class ListingIn(BaseModel):
     product_id: str = Id
     group: str = Field("home", max_length=20)
@@ -158,7 +198,8 @@ def _batch(out: dict) -> dict:
 def options(db: Session = Depends(get_db), cur: CurrentUser = Depends(get_current_user)):
     folder = ps.results_folder(db, cur.workspace_id)
     db.commit()
-    return {**rc.options(), "packaging": list(ps.PACKAGING), "takes": {"min": 1, "max": 4}, "folder_id": folder}
+    return {**rc.options(), "packaging": list(ps.PACKAGING), "takes": {"min": 1, "max": 4}, "folder_id": folder,
+            "new_product": bp.options()}
 
 
 @router.get("/products")
@@ -250,6 +291,52 @@ def room(body: RoomIn, db: Session = Depends(get_db), cur: CurrentUser = Depends
 @router.post("/packaging", status_code=202)
 def packaging(body: PackagingIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
     return _batch(ps.packaging(db, cur, body))
+
+
+# ---------------------------------------------------------------- new product: from words, logo, packs
+
+@router.get("/new", response_model=list[MediaItemOut])
+def new_drafts(db: Session = Depends(get_db), cur: CurrentUser = Depends(get_current_user)):
+    return bp.drafts(db, cur.workspace_id)
+
+
+@router.post("/new", status_code=202)
+def new_product(body: NewProductIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    return _batch(bp.make_products(db, cur, body))
+
+
+@router.get("/logos", response_model=list[MediaItemOut])
+def logos(db: Session = Depends(get_db), cur: CurrentUser = Depends(get_current_user)):
+    return bp.logos(db, cur.workspace_id)
+
+
+@router.post("/logos/exact", status_code=201, response_model=list[MediaItemOut])
+def exact_logos(body: LogoIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    out = bp.exact_logos(db, cur, body)
+    db.commit()
+    return out
+
+
+@router.post("/logos/designed", status_code=202)
+def designed_logos(body: LogoIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    return _batch(bp.designed_logos(db, cur, body))
+
+
+@router.post("/brand", status_code=201)
+def save_brand(body: BrandSaveIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    out = bp.save_brand(db, cur, body)
+    db.commit()
+    return out
+
+
+@router.get("/packs", response_model=list[MediaItemOut])
+def kit_packs(kit_id: str, db: Session = Depends(get_db), cur: CurrentUser = Depends(get_current_user)):
+    return bp.kit_packs(db, cur.workspace_id, kit_id)
+
+
+@router.post("/packs", status_code=202)
+def packs(body: PacksIn, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    return _batch(bp.packs(db, cur, body))
 
 
 @router.post("/listing-set", status_code=202)

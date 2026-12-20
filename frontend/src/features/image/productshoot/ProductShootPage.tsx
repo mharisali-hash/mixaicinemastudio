@@ -7,15 +7,17 @@ import { EmptyState, ErrorState } from '@/components/studio/states'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { flatItems, useMediaList } from '@/hooks/useMedia'
-import { useShootOptions } from '@/hooks/useProductShoot'
+import { useProducts, useShootOptions } from '@/hooks/useProductShoot'
 import type { ShootTab } from '@/lib/productShoot'
 import { MoreTab } from './MoreTab'
+import { NewProductTab } from './NewProductTab'
 import { OnModelTab } from './OnModelTab'
 import { PhotosTab } from './PhotosTab'
 import { ProductStrip } from './ProductStrip'
 import { VideosTab } from './VideosTab'
 
 const TABS: { id: ShootTab; label: string }[] = [
+  { id: 'new', label: 'New product' },
   { id: 'photos', label: 'Photos' },
   { id: 'videos', label: 'Videos' },
   { id: 'model', label: 'On a model' },
@@ -24,7 +26,9 @@ const TABS: { id: ShootTab; label: string }[] = [
 
 export function ProductShootPage() {
   const [params, setParams] = useSearchParams()
-  const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'photos') as ShootTab
+  const known = useProducts()
+  // someone with no products yet starts where they can make one
+  const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? (known.data && !known.data.length ? 'new' : 'photos')) as ShootTab
   const [products, setProducts] = useState<string[]>([])
   const [videoFrom, setVideoFrom] = useState<string | null>(params.get('image'))
   const options = useShootOptions()
@@ -44,7 +48,7 @@ export function ProductShootPage() {
       <header className="flex flex-wrap items-center gap-2">
         <Camera aria-hidden className="size-4 text-studio-accent-hover" />
         <h1 className="font-display text-panel font-semibold md:text-title">Product Shoot</h1>
-        <p className="text-small text-studio-muted max-lg:hidden">Product photos, short videos and try-on, from one photo of your product.</p>
+        <p className="text-small text-studio-muted max-lg:hidden">Product photos, packaging, short videos and try-on, from one photo or a few words.</p>
       </header>
 
       {options.isError ? (
@@ -63,6 +67,17 @@ export function ProductShootPage() {
 
           {(tab === 'photos' || tab === 'more') && <ProductStrip picked={products} onPicked={setProducts} max={tab === 'more' ? 1 : 10} />}
 
+          <TabsContent value="new">
+            {options.data.new_product && (
+              <NewProductTab
+                options={options.data.new_product}
+                onProduct={(id, go) => {
+                  setProducts([id])
+                  if (go) show('photos')
+                }}
+              />
+            )}
+          </TabsContent>
           <TabsContent value="photos">
             <PhotosTab options={options.data} productIds={products} />
           </TabsContent>

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { shootApi, type Product } from '@/lib/productShoot'
+import type { MediaItem } from '@/lib/types'
 
 const key = {
   options: ['product-shoot', 'options'] as const,
@@ -23,6 +24,20 @@ export function useProducts() {
 
 export function useShootModels() {
   return useQuery({ queryKey: key.models, queryFn: shootApi.models, refetchInterval: (q) => (q.state.data?.some((m) => m.status === 'queued' || m.status === 'generating') ? 3000 : false) })
+}
+
+const busy = (items?: MediaItem[]) => (items?.some((m) => m.status === 'queued' || m.status === 'generating') ? 3000 : false)
+
+export function useDrafts() {
+  return useQuery({ queryKey: ['product-shoot', 'drafts'], queryFn: shootApi.drafts, refetchInterval: (q) => busy(q.state.data) })
+}
+
+export function useLogos() {
+  return useQuery({ queryKey: ['product-shoot', 'logos'], queryFn: shootApi.logos, refetchInterval: (q) => busy(q.state.data) })
+}
+
+export function useKitPacks(kitId: string | null) {
+  return useQuery({ queryKey: ['product-shoot', 'packs', kitId], queryFn: () => shootApi.packs(kitId!), enabled: !!kitId, refetchInterval: (q) => busy(q.state.data) })
 }
 
 export function useLooks() {

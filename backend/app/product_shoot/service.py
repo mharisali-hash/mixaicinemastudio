@@ -68,6 +68,7 @@ def store_picture(db: Session, ws: str, user_id: str, img: Image.Image, title: s
                   params: dict, folder_id: str | None = None, fmt: str = "png") -> MediaItem:
     """A picture we made on the CPU, as a finished Library item (hidden when `home` is set)."""
     folder, rel = lib.media_dir(ws)
+    folder.mkdir(parents=True, exist_ok=True)  # a new workspace's first picture may be drawn here
     name = f"{uuid.uuid4().hex}.{fmt}"
     path = folder / name
     if fmt == "jpg":

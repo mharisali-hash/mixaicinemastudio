@@ -439,6 +439,14 @@ def handle_generate(ctx: JobContext) -> dict:
             ctx.progress(0.99, "Setting the lettering")
             gen.params = {**gen.params, "exact_text_set": ideogram_text.set_text(abs_path, gen.params["exact_text"])}
 
+    if ((gen.params or {}).get("product_shoot") or {}).get("pack_text"):
+        # Product Shoot packs: the brand name read back off the pack, one redraw when it's misspelt
+        from app.product_shoot import branding
+
+        result = branding.second_look(
+            ctx, gen, lambda seed, path: getattr(driver, method)(gen.prompt, params, seed, path, ctx.progress),
+            abs_path, result)
+
     if getattr(result, "params_update", None):
         gen.params = {**(gen.params or {}), **result.params_update}
     if gen.kind == "song" and (gen.params or {}).get("sing_as"):
