@@ -9,6 +9,10 @@
 #   --gpu-lanes / --no-gpu-lanes  one worker per GPU (image, video) plus one for LLM/ffmpeg work. Both GPU
 #                                 workers also take audio jobs, whichever is free first.
 #                                 Default: on when both lane URLs are in .env or two ComfyUIs are found.
+#   --name NAME                   service names NAME-api, NAME-worker@... (default mixai). A second copy of
+#                                 the app (a test folder) must use its own name, port and data folder, e.g.
+#                                 --name jafat-test --port 8091 --data-dir /data/outputs/mixai-test
+#                                 or it would take over the live services.
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,6 +20,8 @@ SERVICE_USER="${SERVICE_USER:-$(id -un)}"
 DATA_DIR="${DATA_DIR:-/data/outputs/mixai}"
 COMFY_ROOT="${COMFY_ROOT:-/data/apps/ComfyUI}"
 API_PORT="${API_PORT:-8090}"
+NAME=mixai
+LIVE_DIR=/data/apps/mixaicinemastudio
 ADMIN_EMAIL=""
 PUBLIC_URL=""
 INSTALL_SYSTEMD=0
@@ -33,6 +39,7 @@ while [[ $# -gt 0 ]]; do
     --comfy-root)  COMFY_ROOT="$2"; shift 2 ;;
     --port)        API_PORT="$2"; shift 2 ;;
     --user)        SERVICE_USER="$2"; shift 2 ;;
+    --name)        NAME="$2"; shift 2 ;;
     --systemd)     INSTALL_SYSTEMD=1; shift ;;
     --gpu-lanes)   GPU_LANES=1; shift ;;
     --no-gpu-lanes) GPU_LANES=0; shift ;;
@@ -44,6 +51,18 @@ done
 say()  { printf '\n\033[1;33m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[0;33m    ! %s\033[0m\n' "$*"; }
 die()  { printf '\033[0;31mxx %s\033[0m\n' "$*" >&2; exit 1; }
+
+# a copy in another folder installed as "mixai" would point the live services (and jafat.ai) at itself
+if (( INSTALL_SYSTEMD )) && [[ "$APP_DIR" != "$LIVE_DIR" && "$NAME" == mixai ]]; then
+  die "This is a copy ($APP_DIR), not the live app ($LIVE_DIR). Installing it as 'mixai' would take over jafat.ai.
+   For a separate test copy: $0 --systemd --name jafat-test --port 8091 --data-dir /data/outputs/mixai-test
+   (To edit code with Aider you don't need to install it at all.)"
+fi
+if [[ "$NAME" != mixai ]]; then
+  [[ "$NAME" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "--name: lower-case letters, digits and dashes"
+  [[ "$API_PORT" != 8090 ]] || die "--name $NAME needs its own --port (8090 is the live app's)"
+  [[ "$DATA_DIR" != /data/outputs/mixai ]] || die "--name $NAME needs its own --data-dir (/data/outputs/mixai is the live data)"
+fi
 
 # --- prerequisites -----------------------------------------------------------
 say "Checking prerequisites"
@@ -229,18 +248,18 @@ mkdir -p "$DATA_DIR"
 if (( INSTALL_SYSTEMD )); then
   say "Installing systemd services (sudo)"
   for unit in mixai-api mixai-worker; do
-    sed -e "s|/data/apps/mixaicinemastudio|${APP_DIR}|g" \
+    sed -e "s|/data/apps/mixaicinemastudio|${APP_DIR}|g" -e "s|mixai-|${NAME}-|g" \
         -e "s|^User=.*|User=${SERVICE_USER}|" \
         -e "s|--port 8090|--port ${API_PORT}|" \
-        "$APP_DIR/deploy/${unit}.service" | sudo tee "/etc/systemd/system/${unit}.service" >/dev/null
+        "$APP_DIR/deploy/${unit}.service" | sudo tee "/etc/systemd/system/${unit/mixai-/${NAME}-}.service" >/dev/null
   done
-  sed -e "s|/data/apps/mixaicinemastudio|${APP_DIR}|g" \
+  sed -e "s|/data/apps/mixaicinemastudio|${APP_DIR}|g" -e "s|mixai-|${NAME}-|g" \
       -e "s|^User=.*|User=${SERVICE_USER}|" \
-      "$APP_DIR/deploy/mixai-worker@.service" | sudo tee /etc/systemd/system/mixai-worker@.service >/dev/null
+      "$APP_DIR/deploy/mixai-worker@.service" | sudo tee "/etc/systemd/system/${NAME}-worker@.service" >/dev/null
   sudo systemctl daemon-reload
-  lane_units=("${LANES[@]/#/mixai-worker@}")
+  lane_units=("${LANES[@]/#/${NAME}-worker@}")
   lane_units=("${lane_units[@]/%/.service}")
-  old_units=("${OLD_LANES[@]/#/mixai-worker@}")
+  old_units=("${OLD_LANES[@]/#/${NAME}-worker@}")
   old_units=("${old_units[@]/%/.service}")
   for u in "${old_units[@]}"; do
     if systemctl is-enabled --quiet "$u" 2>/dev/null || systemctl is-active --quiet "$u" 2>/dev/null; then
@@ -250,12 +269,12 @@ if (( INSTALL_SYSTEMD )); then
   done
   if (( GPU_LANES )); then
     # the single all-lanes worker would race the lane workers for jobs; it goes first
-    if systemctl is-enabled --quiet mixai-worker 2>/dev/null || systemctl is-active --quiet mixai-worker 2>/dev/null; then
-      sudo systemctl disable --now mixai-worker >/dev/null 2>&1 || true
-      echo "    stopped and disabled mixai-worker.service (replaced by lane workers)"
+    if systemctl is-enabled --quiet ${NAME}-worker 2>/dev/null || systemctl is-active --quiet ${NAME}-worker 2>/dev/null; then
+      sudo systemctl disable --now ${NAME}-worker >/dev/null 2>&1 || true
+      echo "    stopped and disabled ${NAME}-worker.service (replaced by lane workers)"
     fi
-    sudo systemctl enable mixai-api "${lane_units[@]}" >/dev/null
-    sudo systemctl restart mixai-api "${lane_units[@]}"
+    sudo systemctl enable ${NAME}-api "${lane_units[@]}" >/dev/null
+    sudo systemctl restart ${NAME}-api "${lane_units[@]}"
     echo "    enabled + restarted ${lane_units[*]}"
     workers=("${lane_units[@]}")
   else
@@ -265,12 +284,12 @@ if (( INSTALL_SYSTEMD )); then
         echo "    stopped and disabled $u (single worker mode)"
       fi
     done
-    sudo systemctl enable mixai-api mixai-worker >/dev/null
-    sudo systemctl restart mixai-api mixai-worker
-    workers=(mixai-worker)
+    sudo systemctl enable ${NAME}-api ${NAME}-worker >/dev/null
+    sudo systemctl restart ${NAME}-api ${NAME}-worker
+    workers=(${NAME}-worker)
   fi
   sleep 3
-  systemctl --no-pager --lines=0 status mixai-api "${workers[@]}" || true
+  systemctl --no-pager --lines=0 status ${NAME}-api "${workers[@]}" || true
 fi
 
 # --- smoke test ----------------------------------------------------------------------
@@ -279,7 +298,7 @@ if (( INSTALL_SYSTEMD )); then
   if curl -fsS "http://127.0.0.1:${API_PORT}/api/health" >/dev/null; then
     echo "    API healthy on 127.0.0.1:${API_PORT}"
   else
-    warn "API not answering yet - check: journalctl -u mixai-api -n 50"
+    warn "API not answering yet - check: journalctl -u ${NAME}-api -n 50"
   fi
 fi
 
