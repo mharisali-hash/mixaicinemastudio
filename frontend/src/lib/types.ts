@@ -1184,6 +1184,7 @@ export interface ImageEditRequest extends MagicFields {
   folder_id?: string
   source_ids: string[]
   instruction: string
+  negative?: string
   aspect?: ImageAspect
   count?: number
   // separate pictures, 2-100, each its own version of the instruction; one job makes the set
@@ -1475,6 +1476,8 @@ export interface ModelSpeed {
   note?: string | null
   available?: boolean
   reason?: string | null
+  // image / edit: whether "Avoid" (the negative prompt) does anything at this speed
+  negative?: boolean
 }
 
 export interface ModelInfo {
@@ -1486,6 +1489,8 @@ export interface ModelInfo {
   capabilities: ModelCapability[]
   speeds?: ModelSpeed[]
   default_speed?: string
+  // image / edit: "Avoid" works on the default speed; models at cfg 1 (turbo, Lightning) skip it
+  negative?: boolean
   max_refs?: number
   max_duration_s?: number
   est_seconds?: number

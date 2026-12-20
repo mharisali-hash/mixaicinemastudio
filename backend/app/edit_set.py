@@ -119,7 +119,10 @@ def create(db: Session, workspace_id: str, *, n: int, title: str, text: str, pre
 
     folder = organise.new_folder(db, workspace_id, set_name(text)[:120], "image",
                                  parent=db.get(Folder, into) if into else None)
-    job = Job(workspace_id=workspace_id, type=JOB, message=f"Writing {n} different versions…")
+    from app.prompt_enhance import as_written
+
+    first = "Waiting for a worker" if as_written(params) else f"Writing {n} different versions…"
+    job = Job(workspace_id=workspace_id, type=JOB, message=first)
     db.add(job)
     db.flush()
     items, gens = [], []
@@ -139,7 +142,7 @@ def create(db: Session, workspace_id: str, *, n: int, title: str, text: str, pre
         items.append(item)
         gens.append(g.id)
     job.payload = {"generation_ids": gens, "folder_id": folder.id, "instruction": text, "preamble": preamble,
-                   "mode": mode, "style": style}
+                   "mode": mode, "style": style, "as_written": as_written(params)}
     if sheet:
         # one more tile: all the finished pictures on a single sheet, laid out once the last one is in
         item = MediaItem(id=new_id(), workspace_id=workspace_id, kind="image", origin="generated",
@@ -250,6 +253,15 @@ def _clean(lines: list[str], mode: str = "edit", seen: set[str] | None = None) -
         seen.add(key)
         out.append(f"{line.rstrip('.')}." if mode == "new" else f"{line.rstrip('.')}. {SAME}")
     return out
+
+
+def own_lines(text: str, n: int) -> list[str]:
+    """"Use my prompt exactly": no writer. One prompt per line is taken in turn; a single prompt is used for
+    every picture, and the different seeds make the variety."""
+    lines = [" ".join(x.split()) for x in (text or "").splitlines() if x.strip()]
+    if len(lines) <= 1:
+        return [" ".join((text or "").split())] * n
+    return [lines[i % len(lines)] for i in range(n)]
 
 
 def write_lines(instruction: str, n: int, tick=None, mode: str = "edit") -> tuple[list[str], str]:
@@ -370,6 +382,10 @@ def handle(ctx) -> dict:
         raise RuntimeError("The pictures of this set have been deleted")
     n = len((job.payload or {}).get("generation_ids") or [])
     r = dict(job.result or {})
+    if not r.get("lines") and (job.payload or {}).get("as_written"):
+        r.update(lines=own_lines((job.payload or {}).get("instruction") or "", n), written_by="yours")
+        job.result = dict(r)
+        db.commit()
     if not r.get("lines"):
         msg = f"Writing {n} different versions…"
         ctx.progress(0.02, msg)

@@ -3,11 +3,13 @@
 Single source of truth for the pickers (GET /api/models), for request validation and for the
 comfy driver's routing. Availability comes from check_template against a cached /object_info.
 """
+import functools
 import re
 import statistics
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from fastapi import HTTPException
 
@@ -644,6 +646,25 @@ def measured_seconds(rows: list[dict]) -> dict[str, float]:
     return {k: statistics.median(v[:15]) for k, v in acc.items()}
 
 
+@functools.cache
+def _graph_cfg(template: str) -> tuple[bool, float]:
+    """(has a negative input, the highest cfg the graph itself sets)."""
+    folder = Path(__file__).parent / "workflows" / template
+    try:
+        has = '"negative"' in (folder / "manifest.json").read_text(encoding="utf-8")
+        cfgs = [float(x) for x in re.findall(r'"cfg"\s*:\s*([\d.]+)', (folder / "workflow.json").read_text(encoding="utf-8"))]
+    except OSError:
+        return False, 1.0
+    return has, max(cfgs, default=1.0)
+
+
+def takes_negative(m: Model, speed_id: str | None = None) -> bool:
+    # a sampler at cfg 1 (turbo, Lightning, distilled) never looks at the negative prompt
+    sp = next((s for s in m.speeds if s.id == (speed_id or m.default_speed)), None) if m.speeds else None
+    has, cfg = _graph_cfg(sp.template or m.template if sp else m.template)
+    return has and (sp.cfg if sp else cfg) > 1.0
+
+
 def model_out(m: Model, av: dict, measured: dict[str, float] | None = None) -> dict:
     measured = measured or {}
     caps = [c for c in m.capabilities if c not in av["dropped"]]
@@ -663,7 +684,9 @@ def model_out(m: Model, av: dict, measured: dict[str, float] | None = None) -> d
     }
     if m.speeds:
         out["speeds"] = [{"id": s.id, "label": s.label, "steps": s.steps, "note": s.note,
-                          "available": av["speeds"][s.id] is None, "reason": av["speeds"][s.id]} for s in m.speeds]
+                          "available": av["speeds"][s.id] is None, "reason": av["speeds"][s.id],
+                          **({"negative": takes_negative(m, s.id)} if m.type in ("image", "edit") else {})}
+                         for s in m.speeds]
         out["default_speed"] = m.default_speed
     if m.max_refs is not None:
         out["max_refs"] = m.max_refs
@@ -672,6 +695,8 @@ def model_out(m: Model, av: dict, measured: dict[str, float] | None = None) -> d
         out["extra"] = {"licence": m.licence, "licence_kind": m.licence_kind,
                         **({"noncommercial": True} if m.noncommercial else {})}
         out["installed"] = av.get("installed", True)
+        # whether "Avoid" does anything on the default speed (each speed says so for itself above)
+        out["negative"] = takes_negative(m)
         if m.group:
             out["group"] = m.group
         if m.best_for:

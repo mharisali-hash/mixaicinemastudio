@@ -241,3 +241,44 @@ def test_mcp_generate_makes_a_set(client, anon, writer):
 def test_new_picture_fallback_keeps_the_prompt_and_never_repeats():
     lines = edit_set.fallback_scenes("A lighthouse at dusk.", 100)
     assert len(set(lines)) == 100 and all(x.startswith("A lighthouse at dusk. Shot as") for x in lines)
+
+
+def test_a_set_with_my_prompt_exactly_never_asks_the_writer(client, fast_driver, writer):
+    asked = writer(["should not be used"] * 3)
+    out = _make(client, 3, seed=40, magic_prompt="off")
+    _drain(fast_driver)
+    parent, gens, _ = _set_rows(out["jobs"][0]["id"])
+    assert asked == [] and parent.result["written_by"] == "yours" and parent.result["done"] == 3
+    # the same words every time; the seeds make the difference
+    assert {g.params["user_prompt"] for g in gens} == {ASK}
+    assert [g.seed for g in gens] == [40, 41, 42]
+
+
+def test_one_prompt_per_line_when_written_as_is(client, fast_driver, writer):
+    asked = writer(["no"])
+    r = client.post("/api/images/generate", json={"prompt": "a red fox\na blue whale", "set_size": 3,
+                                                  "magic_prompt": "off"})
+    assert r.status_code == 202, r.text
+    _drain(fast_driver)
+    parent, gens, _ = _set_rows(r.json()["jobs"][0]["id"])
+    assert asked == []
+    assert [g.params["user_prompt"] for g in gens] == ["a red fox", "a blue whale", "a red fox"]
+    assert all(g.params["magic_prompt"]["status"] == "off" for g in gens)
+
+
+def test_auto_still_writes_versions(client, fast_driver, writer):
+    asked = writer([f"pose {i}" for i in range(2)])
+    out = _make(client, 2, magic_prompt="auto")
+    _drain(fast_driver)
+    parent, _, _ = _set_rows(out["jobs"][0]["id"])
+    assert len(asked) == 1 and parent.result["written_by"] == "writer"
+
+
+def test_an_edit_carries_its_avoid_list(client):
+    r = client.post("/api/images/edit", json={"source_ids": [_source(client)], "instruction": "make it night",
+                                              "negative": "  watermark, blur "})
+    assert r.status_code == 202, r.text
+    with SessionLocal() as db:
+        g = db.get(Generation, db.get(MediaItem, r.json()["items"][0]["id"]).generation_id)
+        assert g.params["negative"] == "watermark, blur"
+        assert g.params["magic_prompt"] == {"mode": "off", "status": "off"}  # a missing choice is still off

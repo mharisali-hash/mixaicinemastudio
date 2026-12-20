@@ -199,9 +199,13 @@ def enhance_sync(prompt: str, kind: str = "image", *, mode: str = "auto", model:
 # ---------------------------------------------------------------- generators
 
 def marker(mode: str | None, prompt_enhanced: bool, kind: str, *, style: str | None = None,
-           brand_kit_id: str | None = None) -> dict:
+           brand_kit_id: str | None = None, default: str | None = None) -> dict:
     """What a generator stores in params.magic_prompt; the job acts on status "pending"."""
-    mode = mode or get_settings().magic_prompt_default
+    if mode == "off":
+        # the person picked "use my prompt exactly": no writer model touches it anywhere (sets, Ideogram's
+        # caption), not only this step. A server default of off is not the same promise.
+        return {"mode": "off", "status": "off", "asked": True}
+    mode = mode or default or get_settings().magic_prompt_default
     if mode == "off":
         return {"mode": "off", "status": "off"}
     if prompt_enhanced:
@@ -212,6 +216,11 @@ def marker(mode: str | None, prompt_enhanced: bool, kind: str, *, style: str | N
     if brand_kit_id:
         out["brand_kit_id"] = brand_kit_id
     return out
+
+
+def as_written(params: dict | None) -> bool:
+    mp = (params or {}).get("magic_prompt") or {}
+    return mp.get("status") == "off" and bool(mp.get("asked"))
 
 
 def splice(full: str, original: str, enhanced: str) -> str | None:

@@ -8,7 +8,10 @@ import { Input, fieldClass } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorState } from '@/components/studio/states'
+import { NegativeField } from '@/components/generate/NegativeField'
 import { useMe } from '@/hooks/useAuth'
+import { useModels } from '@/hooks/useModels'
+import { AUTO_ID } from '@/lib/models'
 import { announce } from '@/stores/ui'
 import { cn } from '@/lib/utils'
 import { AdminPage, linkButton } from '../shared'
@@ -212,6 +215,8 @@ function SettingsStep({ b, locked, onSaved }: { b: BulkBatch; locked: boolean; o
   const csvInput = useRef<HTMLInputElement>(null)
   const save = useMutation({ mutationFn: () => bulkApi.patch(b.id, { options: opts }), onSuccess: onSaved })
   const set = <K extends keyof BulkOptions>(k: K, v: BulkOptions[K]) => setOpts((o) => ({ ...o, [k]: v }))
+  const editModels = useModels('edit').models.filter((m) => m.id !== AUTO_ID && m.available)
+  const editModel = editModels.find((m) => m.id === opts.model) ?? editModels.find((m) => m.default) ?? editModels[0]
   const dirty = JSON.stringify(opts) !== JSON.stringify(b.options)
   const sendCsv = () => {
     const f = csvInput.current?.files?.[0]
@@ -261,6 +266,23 @@ function SettingsStep({ b, locked, onSaved }: { b: BulkBatch; locked: boolean; o
                   <option value="auto">Auto</option>
                   <option value="on">On: the writer improves each one</option>
                 </select>
+              </div>
+              {editModels.length > 1 && (
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="bulk-model" className="section-label">
+                    Edit model
+                  </label>
+                  <select id="bulk-model" className={cn(fieldClass, 'h-8 max-w-xs pr-7')} value={editModel?.id ?? ''} onChange={(e) => set('model', e.target.value)}>
+                    {editModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="max-w-xl">
+                <NegativeField value={opts.negative ?? ''} onChange={(v) => set('negative', v)} model={editModel} models={editModels} onSwitch={(id) => set('model', id)} />
               </div>
             </>
           ) : b.action === 'remove' ? (
@@ -576,16 +598,17 @@ function ExportStep({ b }: { b: BulkBatch }) {
   const key = [...bulkKey, b.id, 'exports']
   const [originals, setOriginals] = useState(false)
   const [captions, setCaptions] = useState(true)
+  const [split, setSplit] = useState(false)
   const list = useQuery({
     queryKey: key,
     queryFn: () => bulkApi.exports(b.id),
     refetchInterval: (q) => (q.state.data?.exports.some((e) => e.status === 'queued' || e.status === 'running') ? 3000 : false),
   })
-  const start = useMutation({ mutationFn: () => bulkApi.exportStart(b.id, { originals, captions }), onSuccess: () => qc.invalidateQueries({ queryKey: key }) })
+  const start = useMutation({ mutationFn: () => bulkApi.exportStart(b.id, { originals, captions, split }), onSuccess: () => qc.invalidateQueries({ queryKey: key }) })
   return (
     <Step n={5} title="Export" id="bulk-step-export">
       <p className="text-body text-studio-muted">
-        ZIPs of up to 1,000 pictures each, with <span className="font-mono">metadata.jsonl</span> and <span className="font-mono">captions.csv</span>{' '}
+        One ZIP of every finished picture, however many, with <span className="font-mono">metadata.jsonl</span> and <span className="font-mono">captions.csv</span>{' '}
         (file, original name, instruction, the prompt the model got, keywords, size, seed, model).
       </p>
       <div className="flex flex-wrap items-center gap-4">
@@ -597,8 +620,12 @@ function ExportStep({ b }: { b: BulkBatch }) {
           <input type="checkbox" className="size-4 accent-studio-accent" checked={captions} onChange={(e) => setCaptions(e.target.checked)} />
           A caption .txt beside each picture
         </label>
+        <label className="flex items-center gap-2 text-body">
+          <input type="checkbox" className="size-4 accent-studio-accent" checked={split} onChange={(e) => setSplit(e.target.checked)} />
+          Split into parts of 1,000 pictures (for a weak connection)
+        </label>
         <Button variant="primary" onClick={() => start.mutate()} disabled={b.counts.done === 0} loading={start.isPending}>
-          Make ZIPs of {n(b.counts.done)} pictures
+          {split ? 'Make ZIPs' : 'Make one ZIP'} of {n(b.counts.done)} pictures
         </Button>
       </div>
       {start.error && <p className="text-small text-studio-danger" role="alert">{start.error.message}</p>}
@@ -613,7 +640,8 @@ function ExportStep({ b }: { b: BulkBatch }) {
                 <div className="flex flex-wrap gap-2">
                   {e.parts.map((p) => (
                     <a key={p.n} href={p.url} download className={cn(linkButton, 'text-body')}>
-                      Part {p.n} of {e.parts.length} · {n(p.count)} pictures · {size(p.bytes)}
+                      {e.parts.length > 1 ? `Part ${p.n} of ${e.parts.length} · ` : 'Download · '}
+                      {n(p.count)} pictures · {size(p.bytes)}
                     </a>
                   ))}
                 </div>

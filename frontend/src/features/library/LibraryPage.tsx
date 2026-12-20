@@ -11,7 +11,7 @@ import { MediaGrid } from '@/components/media/MediaGrid'
 import { UploadZone } from '@/components/media/UploadZone'
 import { TopBarActions } from '@/components/shell/TopBarActions'
 import { useJobs } from '@/hooks/useJobs'
-import { folderPath, useBatchAction, useFolderMutations, useFolders } from '@/hooks/useLibraryOrg'
+import { folderPath, useBatchAction, useDownloadAll, useFolderMutations, useFolders } from '@/hooks/useLibraryOrg'
 import { flatItems, libraryFilter, LIBRARY_ORIGINS as ORIGINS, useMediaList, type OriginFilter } from '@/hooks/useMedia'
 import { api } from '@/lib/api'
 import { mediaAlt, mediaRef } from '@/lib/media'
@@ -106,6 +106,7 @@ export function LibraryPage({ kind }: { kind: MediaKind }) {
   const { folders } = useFolders(kind)
   const folderOps = useFolderMutations()
   const batch = useBatchAction()
+  const zipAll = useDownloadAll()
   const jobs = useJobs().data
   const setInto = useGenerateInto((s) => s.set)
 
@@ -388,7 +389,22 @@ export function LibraryPage({ kind }: { kind: MediaKind }) {
             <BatchBar
               selected={selected}
               total={items.length}
-              busy={batch.isPending}
+              more={!!list.hasNextPage}
+              busy={batch.isPending || zipAll.isPending}
+              onDownloadAll={() =>
+                zipAll.mutate(filter, {
+                  onSuccess: (res) => {
+                    const text = resultText(res, VERB.download)
+                    setNotice(text)
+                    announce(text)
+                    if (res.jobs?.[0]) {
+                      trackJobs(res.jobs, 'Zip download')
+                      setZipJobId(res.jobs[0].id)
+                    }
+                  },
+                  onError: (e) => setNotice(e.message),
+                })
+              }
               onSelectAll={() => setSel({ ids: order, anchor: order[0] ?? null })}
               onClear={() => setSel(EMPTY_SELECTION)}
               onMove={() => setMoving(true)}

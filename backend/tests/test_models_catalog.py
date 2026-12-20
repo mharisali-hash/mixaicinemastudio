@@ -437,3 +437,11 @@ def test_comfy_check_lists_new_templates(client, monkeypatch, info):
     body = client.get("/api/system/comfy-check").json()
     assert set(NEW) <= set(body["templates"]) and body["ok"]
     assert body["templates"]["ltx23_two_stage"]["features"]["smooth_motion"]["ok"]
+
+
+def test_cards_say_where_avoid_works(client):
+    cards = {m["id"]: m for t in ("image", "edit") for m in client.get("/api/models", params={"type": t}).json()}
+    assert cards["zimage_turbo"]["negative"] is False and cards["zimage_base"]["negative"] is True
+    speeds = {s["id"]: s["negative"] for s in cards["qwen_image_2512"]["speeds"]}
+    assert speeds == {"full": True, "lightning": False, "turbo": False}
+    assert cards["qwen_image_edit_2511"]["negative"] is False and cards["flux2_klein_edit"]["negative"] is True

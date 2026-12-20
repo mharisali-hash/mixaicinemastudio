@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { BatchAction, Folder, FolderKind, MediaKind } from '@/lib/types'
 import { qk } from './keys'
+import type { MediaFilter } from './useMedia'
 import { upsertJob } from './useJobs'
 
 /** Every folder of the workspace; pages filter by kind client-side so one cache serves both libraries. */
@@ -43,6 +44,14 @@ export function useBatchAction() {
       qc.invalidateQueries({ queryKey: qk.folders })
       if (res.action === 'delete') qc.invalidateQueries({ queryKey: qk.dashboard })
     },
+  })
+}
+
+export function useDownloadAll() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (filter: MediaFilter) => api.media.downloadAll(filter),
+    onSuccess: (res) => (res.jobs ?? []).forEach((j) => upsertJob(qc, j)),
   })
 }
 

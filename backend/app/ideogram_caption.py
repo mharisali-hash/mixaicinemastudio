@@ -432,12 +432,21 @@ def run_in_job(ctx, gen) -> None:
     params = dict(gen.params or {})
     if params.get("model") != MODEL_ID or params.get("ideogram_caption") or is_caption(gen.prompt or ""):
         return
-    ctx.progress(0.02, "Laying out the picture")
-    # TODO: Print/Ad Studio know their exact lines and zones; pass those in instead of re-reading the prose
-    caption, by_llm = write(gen.prompt or "", params.get("width") or 1024, params.get("height") or 1024,
-                            aspect_ratio=params.get("aspect") or params.get("aspect_ratio"),
-                            tick=lambda: ctx.progress(0.02, "Laying out the picture"))
-    params.update(ideogram_caption=caption, ideogram_caption_by="llm" if by_llm else "fallback")
+    from app.prompt_enhance import as_written
+
+    w, h = params.get("width") or 1024, params.get("height") or 1024
+    asked = params.get("aspect") or params.get("aspect_ratio")
+    if as_written(params):
+        # "use my prompt exactly": the words go into the caption as they are, no writer model
+        ratio = asked if asked and re.fullmatch(r"\d{1,2}:\d{1,2}", asked) else aspect(w, h)
+        caption, by = fallback(gen.prompt or "", ratio), "as_written"
+    else:
+        ctx.progress(0.02, "Laying out the picture")
+        # TODO: Print/Ad Studio know their exact lines and zones; pass those in instead of re-reading the prose
+        caption, by_llm = write(gen.prompt or "", w, h, aspect_ratio=asked,
+                                tick=lambda: ctx.progress(0.02, "Laying out the picture"))
+        by = "llm" if by_llm else "fallback"
+    params.update(ideogram_caption=caption, ideogram_caption_by=by)
     if get_settings().ideogram_exact_text != "off" and exact_lines(gen.prompt or ""):
         caption, layout = blank_out(caption, gen.prompt or "")
         params.update(ideogram_caption=caption, exact_text=layout)

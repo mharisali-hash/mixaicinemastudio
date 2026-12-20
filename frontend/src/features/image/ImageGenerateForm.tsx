@@ -17,6 +17,7 @@ import { ErrorState } from '@/components/studio/states'
 import { DockChip } from '@/components/generate/DockChip'
 import { AspectChip, BrandDockChip, CountChip, ModelChip } from '@/components/generate/DockChips'
 import { GenerateButton } from '@/components/generate/GenerateButton'
+import { NegativeField } from '@/components/generate/NegativeField'
 import { PromptDock } from '@/components/generate/PromptDock'
 import { SaveTemplateDialog } from '@/components/generate/SaveTemplateDialog'
 import { StyleDockChip } from '@/components/generate/StyleGallery'
@@ -198,7 +199,7 @@ export function ImageGenerateForm({ initial, templateTitle, modelPicked, onRun, 
           <CountChip value={setSize ? `${setSize} separate` : `×${form.count}`}>
             <div className="flex flex-col gap-4">
               {!setSize && <CountPicker value={form.count} onChange={(n) => set('count', n)} max={GENERATE_MAX_COUNT} />}
-              <SetSizePicker value={setSize} onChange={setSetSize} of="prompt" />
+              <SetSizePicker value={setSize} onChange={setSetSize} of="prompt" asWritten={magic.mode === 'off' && !magic.draft?.accepted} />
             </div>
           </CountChip>
           <StyleDockChip
@@ -223,12 +224,14 @@ export function ImageGenerateForm({ initial, templateTitle, modelPicked, onRun, 
       }
       advanced={
         <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr]">
-          <div>
-            <Label htmlFor={`${uid}-neg`} className="mb-1.5">
-              Avoid (negative prompt)
-            </Label>
-            <Input id={`${uid}-neg`} value={form.negative} onChange={(e) => set('negative', e.target.value)} placeholder="e.g. text, watermark, extra fingers" />
-          </div>
+          <NegativeField
+            value={form.negative}
+            onChange={(v) => set('negative', v)}
+            model={effective}
+            speedId={speed?.id}
+            models={models}
+            onSwitch={(id, sp) => setForm((f) => ({ ...f, model: id, speed: sp }))}
+          />
           <div>
             <Label htmlFor={`${uid}-seed`} className="mb-1.5">
               Seed

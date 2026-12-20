@@ -463,3 +463,25 @@ def test_check_option_is_kept_only_where_it_makes_sense():
     assert "check" not in bs.clean_options("edit", {"instruction": "x", "check": {"question": " "}},
                                            admin_text_check=False)
     assert "check" not in bs.clean_options("cutout", {"check": {"question": "Any men?"}})
+
+
+def test_export_is_one_zip_unless_split(client, fast_driver, monkeypatch):
+    from app.bulk import export as bx
+
+    monkeypatch.setattr(bx, "PART_FILES", 1)
+    bid = make_batch(client, negative="blur, text")
+    fill(client, bid, 3)
+    client.post(f"/api/admin/bulk/{bid}/run")
+    drain(fast_driver)
+    with SessionLocal() as db:
+        from app.models import Generation
+        got = [db.get(Generation, i.result_gen_id).params.get("negative", "") for i in items(bid)]
+    assert all(n.startswith("blur, text") for n in got)
+    client.post(f"/api/admin/bulk/{bid}/export", json={})
+    client.post(f"/api/admin/bulk/{bid}/export", json={"split": True})
+    drain(fast_driver)
+    split, whole = client.get(f"/api/admin/bulk/{bid}/exports").json()["exports"]
+    assert len(whole["parts"]) == 1 and whole["parts"][0]["count"] == 3
+    assert len(split["parts"]) == 3 and split["options"]["split"] is True
+    r = client.get(whole["parts"][0]["url"])
+    assert r.status_code == 200 and "shoes.zip" in r.headers["content-disposition"]

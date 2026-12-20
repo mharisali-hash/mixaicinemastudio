@@ -19,8 +19,11 @@ export type BatchRun =
 interface Props {
   selected: MediaItem[]
   total: number
+  // the grid hasn't loaded every page of this view yet
+  more?: boolean
   busy: boolean
   onSelectAll: () => void
+  onDownloadAll?: () => void
   onClear: () => void
   onMove: () => void
   onRun: (run: BatchRun) => void
@@ -39,7 +42,7 @@ const VIDEO_ENGINES: { value: UpscaleEngineId; label: string }[] = [
 ]
 
 /** Sticky bar while something is selected: Download zip · Upscale · Move · Tag · Delete. */
-export function BatchBar({ selected, total, busy, onSelectAll, onClear, onMove, onRun }: Props) {
+export function BatchBar({ selected, total, more = false, busy, onSelectAll, onClear, onMove, onRun, onDownloadAll }: Props) {
   const [dialog, setDialog] = useState<'delete' | 'upscale' | 'tag' | null>(null)
   const n = selected.length
   const fromProjects = selected.filter((m) => m.origin === 'project').length
@@ -61,7 +64,7 @@ export function BatchBar({ selected, total, busy, onSelectAll, onClear, onMove, 
       </span>
       {n < total && (
         <Button size="sm" variant="ghost" onClick={onSelectAll}>
-          Select all {total}
+          {more ? `Select the ${total} loaded` : `Select all ${total}`}
         </Button>
       )}
       <Button size="sm" variant="ghost" onClick={onClear} aria-label="Clear selection (Esc)">
@@ -73,6 +76,12 @@ export function BatchBar({ selected, total, busy, onSelectAll, onClear, onMove, 
         <Download aria-hidden />
         Download zip
       </Button>
+      {more && onDownloadAll && (
+        <Button size="sm" variant="secondary" disabled={busy} onClick={onDownloadAll}>
+          <Download aria-hidden />
+          Zip everything here
+        </Button>
+      )}
       <Button size="sm" variant="secondary" disabled={busy} onClick={() => setDialog('upscale')}>
         <ImageUpscale aria-hidden />
         Upscale

@@ -1029,6 +1029,8 @@ class ImageEditIn(BaseModel):
                                                                          "finished images; the first is edited")
     # may be empty when an image tool does the work (depth map, edge map, LaMa with a mask)
     instruction: str = Field("", max_length=PROMPT_MAX, description="What to change")
+    negative: str | None = Field(None, max_length=PROMPT_MAX, description="Things to keep out of the result; only "
+                                 "models whose card says negative: true use it")
     # unlike the generators, a missing value is off: edits from the API and MCP keep the user's exact words
     magic_prompt: MagicMode | None = Field(None, description="Prompt correction for the instruction; empty is off")
     prompt_enhanced: bool = Field(False, description="The instruction was already corrected; skip that step")
@@ -1036,7 +1038,9 @@ class ImageEditIn(BaseModel):
     count: int = Field(1, ge=1, le=4)
     set_size: int | None = Field(None, ge=2, le=100, description="Make this many separate pictures, each a "
                                  "different version of the instruction (a new expression, angle, light...), "
-                                 "in a new folder. count is ignored when this is set")
+                                 "in a new folder. With magic_prompt off, the instruction is used as written: "
+                                 "one line per picture in turn, or the same words with a new seed each. "
+                                 "count is ignored when this is set")
     with_sheet: bool = Field(False, description="With set_size: one more picture, all of the set's pictures "
                                                 "laid out on a single sheet once they're done")
     seed: int | None = Field(None, ge=0, le=2**31 - 1, description=_SEED)
@@ -1537,7 +1541,8 @@ BatchAction = Literal["delete", "download", "upscale", "move", "tag"]
 
 class BatchIn(BaseModel):
     action: BatchAction
-    refs: list[str] = Field(min_length=1, max_length=500)
+    # 500 for everything but download (app.organise.MAX_REFS / DOWNLOAD_MAX)
+    refs: list[str] = Field(min_length=1, max_length=20000)
     # move: {folder_id}; tag: {add: [], remove: []}; upscale: {image: {engine, target}, video: {engine, target}}
     options: dict[str, Any] = {}
 

@@ -5,6 +5,7 @@ approved stills, which are never copied into media_item) are "gen:<generation id
 are accepted too and normalised, so favourites saved by the old browser-only store still resolve.
 """
 import logging
+import shutil
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,8 @@ log = logging.getLogger("mixai.organise")
 
 ZIP_JOB = "media_zip"
 MAX_REFS = 500
+# a zip only reads files, so it may take far more than the actions that change things
+DOWNLOAD_MAX = 20000
 MAX_DEPTH = 6
 GEN = "gen:"
 
@@ -64,9 +67,9 @@ def resolve(db: Session, workspace_id: str, raw: str) -> Ref | None:
     return Ref(GEN + g.id, "video" if g.kind == "render" else "image", gen=g)
 
 
-def resolve_many(db: Session, workspace_id: str, refs: list[str]) -> tuple[list[Ref], list[dict]]:
-    if len(refs) > MAX_REFS:
-        raise OrganiseError(f"At most {MAX_REFS} items at a time")
+def resolve_many(db: Session, workspace_id: str, refs: list[str], limit: int = MAX_REFS) -> tuple[list[Ref], list[dict]]:
+    if len(refs) > limit:
+        raise OrganiseError(f"At most {limit:,} items at a time")
     found: list[Ref] = []
     skipped: list[dict] = []
     seen: set[str] = set()
@@ -283,6 +286,12 @@ def handle_zip(ctx) -> dict:
     dest = out_dir / f"{job.id}.zip"
     part = dest.with_suffix(".zip.part")
     added, missing = 0, []
+    # the zip is a second copy of every file; leave the studio some room to keep working
+    need = sum(p.stat().st_size for f in files if (p := root / f["path"]).is_file())
+    free = shutil.disk_usage(out_dir).free
+    if free - need < get_settings().bulk_disk_reserve_gb * 1024**3:
+        raise RuntimeError(f"Not enough free space on the server for a {need / 1024**3:.1f} GB zip; "
+                           "pick fewer items or ask an admin to free some space")
     # TODO: prune exports older than a day; for now they stay until the workspace folder is cleaned
     with zipfile.ZipFile(part, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
         for i, f in enumerate(files):

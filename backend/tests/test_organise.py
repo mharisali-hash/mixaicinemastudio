@@ -235,3 +235,25 @@ def test_zip_job_skips_unfinished_and_runs_on_worker(client, fast_driver):
         pass
     job = next(j for j in client.get("/api/jobs").json() if j["id"] == out["jobs"][0]["id"])
     assert job["status"] == "done" and job["result"]["count"] == 1
+
+
+def test_download_takes_more_than_500_but_other_actions_dont(client):
+    many = [f"missing-{i}" for i in range(600)]
+    r = client.post("/api/media/batch", json={"action": "download", "refs": many})
+    assert r.status_code == 422 and "At most" not in r.json()["detail"]
+    r = client.post("/api/media/batch", json={"action": "delete", "refs": many})
+    assert r.status_code == 422 and "At most 500" in r.json()["detail"]
+
+
+def test_zip_everything_in_the_view_past_one_page(client, fast_driver, monkeypatch):
+    from app import library as lib
+
+    monkeypatch.setattr(lib, "MAX_LIMIT", 1)
+    ids = {_up(client, f"P{i}")["id"] for i in range(3)}
+    r = client.post("/api/media/download-all", params={"kind": "image"})
+    assert r.status_code == 200, r.text
+    assert set(r.json()["done"]) == ids
+    _run_all(fast_driver)
+    job = next(j for j in client.get("/api/jobs").json() if j["id"] == r.json()["jobs"][0]["id"])
+    assert job["status"] == "done" and job["result"]["count"] == 3
+    assert client.post("/api/media/download-all", params={"kind": "video"}).status_code == 422

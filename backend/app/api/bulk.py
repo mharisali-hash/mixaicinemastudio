@@ -43,6 +43,7 @@ class CheckIn(BaseModel):
 class ExportIn(BaseModel):
     originals: bool = False
     captions: bool = True
+    split: bool = False  # parts of up to 1,000 pictures / 2 GB instead of one archive
 
 
 class BatchOut(BaseModel):
@@ -334,7 +335,7 @@ def start_export(batch_id: str, body: ExportIn, db: Session = Depends(get_db),
     if not db.scalar(select(func.count()).select_from(BulkItem).where(BulkItem.batch_id == b.id,
                                                                        BulkItem.status == "done")):
         raise HTTPException(422, "No finished pictures to export yet")
-    job = bx.queue(db, b, originals=body.originals, captions=body.captions)
+    job = bx.queue(db, b, originals=body.originals, captions=body.captions, split=body.split)
     audit.record(db, cur.user, "bulk_export", "bulk_batch", b.id, job_id=job.id, originals=body.originals)
     db.commit()
     return {"job_id": job.id}
@@ -351,7 +352,7 @@ def list_exports(batch_id: str, db: Session = Depends(get_db), _=Depends(require
             continue
         parts = (j.result or {}).get("parts") or []
         out.append({"job_id": j.id, "status": j.status, "progress": j.progress, "message": j.message,
-                    "error": j.error, "created_at": j.created_at, "options": {k: j.payload.get(k) for k in ("originals", "captions")},
+                    "error": j.error, "created_at": j.created_at, "options": {k: j.payload.get(k) for k in ("originals", "captions", "split")},
                     "parts": [{"n": n, "count": p["count"], "bytes": p["bytes"],
                                "url": f"/api/admin/bulk/{b.id}/exports/{j.id}/{n}"} for n, p in enumerate(parts, 1)]})
     return {"exports": out}
@@ -371,5 +372,5 @@ def download_part(batch_id: str, job_id: str, n: int, db: Session = Depends(get_
     slug = "".join(c if c.isalnum() else "-" for c in b.name.lower()).strip("-")[:60] or "bulk"
     release(db)
     # FileResponse streams in chunks, so a 2 GB part never sits in memory
-    return FileResponse(path, media_type="application/zip", filename=f"{slug}-part{n}-of-{total}.zip",
+    return FileResponse(path, media_type="application/zip", filename=f"{slug}.zip" if total == 1 else f"{slug}-part{n}-of-{total}.zip",
                         headers={"Cache-Control": "private, no-store"})

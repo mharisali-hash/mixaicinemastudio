@@ -288,8 +288,8 @@ def _queue_picture(db: Session, cur: CurrentUser, body: Model3DIn, prompt: str):
     speed = mc.speed_of(model, None) if model.speeds else None
     w, h = lib.size_for_aspect("1:1")
     # off unless asked: an enhanced prompt likes to add a scene around the object
-    mode = body.magic_prompt or ("on" if body.prompt_enhanced else "off")
-    magic = prompt_enhance.marker(mode, body.prompt_enhanced, "image", brand_kit_id=body.brand_kit_id)
+    magic = prompt_enhance.marker(body.magic_prompt, body.prompt_enhanced, "image", brand_kit_id=body.brand_kit_id,
+                                  default="on" if body.prompt_enhanced else "off")
     params = {"aspect": "1:1", "width": w, "height": h, "style": None, "user_prompt": m3.object_head(body.prompt or ""),
               "negative": m3.OBJECT_NEGATIVE, "model": model.id, "magic_prompt": magic,
               "created_by": {"user_id": cur.id, "flow": "make_3d:text"}, **chosen}

@@ -680,6 +680,8 @@ export const api = {
     remove: (id: string) => del(`/media/${id}`),
     move: (refs: string[], folderId: string | null) => post<BatchResult>('/media/move', { refs, folder_id: folderId }),
     batch: (action: BatchAction, refs: string[], options: Record<string, unknown> = {}) => post<BatchResult>('/media/batch', { action, refs, options }),
+    // every finished item the list would show with this filter, not only the pages the grid has loaded
+    downloadAll: (q: Omit<MediaQuery, 'cursor' | 'limit'>) => request<BatchResult>('POST', '/media/download-all', {}, { ...q }),
     regenerate: (id: string, body: { mode: RegenerateMode; note?: string; prompt?: string }) =>
       post<Job>(`/media/${id}/regenerate`, body),
     // upload goes through lib/upload.ts (XHR, for progress)

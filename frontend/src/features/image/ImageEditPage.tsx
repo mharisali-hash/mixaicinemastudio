@@ -12,6 +12,7 @@ import { GeneratorPage, ResultsHeading } from '@/components/generate/GeneratorPa
 import { PromptDock } from '@/components/generate/PromptDock'
 import { SaveTemplateDialog } from '@/components/generate/SaveTemplateDialog'
 import { SessionResults } from '@/components/generate/SessionResults'
+import { NegativeField } from '@/components/generate/NegativeField'
 import { useMagicPrompt } from '@/components/generate/useMagicPrompt'
 import { useDockModels } from '@/components/generate/useDockModels'
 import { useRecordRun } from '@/components/generate/useRecordRun'
@@ -47,6 +48,7 @@ interface EditRun {
   aspect: ImageAspect | null
   model?: string
   seed: string
+  negative?: string
   body: ImageEditRequest
   summary: string
 }
@@ -77,6 +79,7 @@ export function ImageEditPage() {
   const [oneSheet, setOneSheet] = useState(false)
   const [aspect, setAspect] = useState<ImageAspect | null>(tpl?.aspect ?? null)
   const [seed, setSeed] = useState('')
+  const [negative, setNegative] = useState('')
   const wanted = normalizeModelId(params.get('model'))
   const [modelId, setModelId] = useState<string | undefined>(wanted ?? tpl?.model)
   const edit = useImageEdit()
@@ -183,7 +186,7 @@ export function ImageEditPage() {
         record({ prompt: r.body.instruction, summary: r.summary, settings: r, items: items ?? [], jobs, label: plural(n, r.setSize ? 'picture' : 'edit') })
         announce(
           r.setSize
-            ? `Making ${plural(n, 'separate picture')} in a new folder. Writing ${n} different versions first.`
+            ? `Making ${plural(n, 'separate picture')} in a new folder.${r.body.magic_prompt === 'off' ? ' Your words as written, a new seed for each.' : ` Writing ${n} different versions first.`}`
             : `Editing. ${plural(n, 'result')} on the way.${tool_fallback ? ` Ran on the edit model: ${tool_fallback}.` : ''}`,
         )
         if (fromDock) {
@@ -208,7 +211,10 @@ export function ImageEditPage() {
       ...said,
     }
     const n = Number.parseInt(seed, 10)
-    const body = withBrand({ ...base, ...(Number.isFinite(n) && n >= 0 ? { seed: n } : {}) }, brand.sendId)
+    const body = withBrand(
+      { ...base, ...(Number.isFinite(n) && n >= 0 ? { seed: n } : {}), ...(negative.trim() ? { negative: negative.trim() } : {}) },
+      brand.sendId,
+    )
     if (tpl?.id) body.template_id = tpl.id
     if (tool) {
       body.engine = useTool ? 'auto' : 'edit'
@@ -218,7 +224,7 @@ export function ImageEditPage() {
     }
     const made = setSize ? plural(setSize, 'separate picture') : plural(count, 'result')
     const summary = [model?.label, plural(sources.length, 'source'), aspect ?? 'source shape', made].filter(Boolean).join(' · ')
-    run({ ids: sources, instruction, count, setSize, aspect, model: model?.id, seed, body, summary }, true)
+    run({ ids: sources, instruction, count, setSize, aspect, model: model?.id, seed, negative, body, summary }, true)
   }
 
   const refill = (r: Partial<EditRun>) => {
@@ -229,6 +235,7 @@ export function ImageEditPage() {
     if (r.aspect !== undefined) setAspect(r.aspect)
     if (r.model) setModelId(r.model)
     if (r.seed !== undefined) setSeed(r.seed)
+    if (r.negative !== undefined) setNegative(r.negative)
     announce('Settings copied into the prompt dock.')
   }
 
@@ -312,18 +319,21 @@ export function ImageEditPage() {
             <CountChip value={setSize ? `${setSize} separate` : `×${count}`}>
               <div className="flex flex-col gap-4">
                 {!setSize && <CountPicker value={count} onChange={setCount} />}
-                <SetSizePicker value={setSize} onChange={pickSet} />
+                <SetSizePicker value={setSize} onChange={pickSet} asWritten={magic.mode === 'off' && !magic.draft?.accepted} />
               </div>
             </CountChip>
             <BrandDockChip choice={brand} />
           </>
         }
         advanced={
-          <div className="w-40">
-            <Label htmlFor={`${uid}-seed`} className="mb-1.5">
-              Seed
-            </Label>
-            <Input id={`${uid}-seed`} inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value.replace(/\D/g, ''))} placeholder="Random" className="font-mono" />
+          <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+            <NegativeField value={negative} onChange={setNegative} model={effective} models={models} onSwitch={(id) => setModelId(id)} />
+            <div>
+              <Label htmlFor={`${uid}-seed`} className="mb-1.5">
+                Seed
+              </Label>
+              <Input id={`${uid}-seed`} inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value.replace(/\D/g, ''))} placeholder="Random" className="font-mono" />
+            </div>
           </div>
         }
         error={edit.isError ? <ErrorState compact title="Couldn't start the edit" error={edit.error} /> : null}

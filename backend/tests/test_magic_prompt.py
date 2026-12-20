@@ -134,7 +134,7 @@ def test_magic_prompt_in_image_generate(client, fast_driver):
     fake = install(lambda p: {"prompt": "A lighthouse on black rocks at dusk, beam cutting through sea mist"})
 
     off = client.post("/api/images/generate", json={"prompt": "a lighthouse", "magic_prompt": "off"}).json()
-    assert off["magic_prompt"] == {"mode": "off", "status": "off"}
+    assert off["magic_prompt"] == {"mode": "off", "status": "off", "asked": True}
 
     on = client.post("/api/images/generate", json={"prompt": "a lighthouse", "style": "cinematic", "count": 2,
                                                    "magic_prompt": "on"}).json()

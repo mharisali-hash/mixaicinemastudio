@@ -343,3 +343,14 @@ def test_exact_summary_loses_its_lettering_words():
                           {"type": "text", "text": "Three", "desc": "Serif."}]}})
     hld = json.loads(ic.blank_out(cap, '"One" "Two" "Three"')[0])["high_level_description"]
     assert "calligraphy" not in hld and "One" not in hld and "golden archway" in hld
+
+
+def test_my_prompt_exactly_skips_the_caption_writer(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("the writer was asked")
+    monkeypatch.setattr(ic, "chat_sync", boom)
+    gen = Gen("a fox at dawn", {"model": "ideogram4", "width": 1024, "height": 1024,
+                                "magic_prompt": {"mode": "off", "status": "off", "asked": True}})
+    ic.run_in_job(Ctx(), gen)
+    assert gen.params["ideogram_caption_by"] == "as_written"
+    assert json.loads(gen.params["ideogram_caption"])["high_level_description"] == "a fox at dawn"

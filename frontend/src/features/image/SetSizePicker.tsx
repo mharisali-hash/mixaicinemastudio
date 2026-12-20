@@ -5,7 +5,7 @@ import { Switch } from '@/components/ui/switch'
 import { clampSet, SET_MAX, SET_MIN, SET_PICKS } from '@/lib/images'
 
 /** Edit's "Separate pictures": null is off (Variations decide), a number is how many pictures the set makes. */
-export function SetSizePicker({ value, onChange, of = 'instruction' }: { value: number | null; onChange: (n: number | null) => void; of?: string }) {
+export function SetSizePicker({ value, onChange, of = 'instruction', asWritten = false }: { value: number | null; onChange: (n: number | null) => void; of?: string; asWritten?: boolean }) {
   const id = useId()
   const [draft, setDraft] = useState<string | null>(null)
   const on = value != null
@@ -18,7 +18,9 @@ export function SetSizePicker({ value, onChange, of = 'instruction' }: { value: 
         </label>
       </div>
       <p id={`${id}-help`} className="text-small text-studio-muted">
-        Each one a different version of your {of}, all in a new folder.
+        {asWritten
+          ? `Your ${of} exactly as written, a new seed for each picture, all in a new folder. For different prompts, put one on each line.`
+          : `Each one a different version of your ${of}, all in a new folder.`}
       </p>
       {on && (
         <div className="flex flex-wrap items-center gap-2">

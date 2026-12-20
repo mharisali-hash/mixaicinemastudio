@@ -9,6 +9,9 @@ export type ItemStatus = 'uploaded' | 'queued' | 'running' | 'done' | 'review' |
 export interface BulkOptions {
   instruction?: string
   magic_prompt?: 'off' | 'auto' | 'on'
+  // edit: things to keep out (only models that read a negative prompt use it), and the edit model
+  negative?: string
+  model?: string
   aspect?: string
   feather?: number
   // remove: what should go in every picture
@@ -55,7 +58,7 @@ export interface BulkExport {
   message: string
   error: string | null
   created_at: string
-  options: { originals?: boolean; captions?: boolean }
+  options: { originals?: boolean; captions?: boolean; split?: boolean }
   parts: { n: number; count: number; bytes: number; url: string }[]
 }
 
@@ -93,7 +96,7 @@ export const bulkApi = {
   review: (id: string, itemId: string, verdict: 'keep' | 'remake') => request<BulkBatch>('POST', `${base}/${id}/items/${itemId}/${verdict}`, {}),
   items: (id: string, query: { status?: string; after?: number; limit?: number }) =>
     request<{ items: BulkItem[]; next: number | null }>('GET', `${base}/${id}/items`, undefined, query),
-  exportStart: (id: string, body: { originals: boolean; captions: boolean }) => request<{ job_id: string }>('POST', `${base}/${id}/export`, body),
+  exportStart: (id: string, body: { originals: boolean; captions: boolean; split: boolean }) => request<{ job_id: string }>('POST', `${base}/${id}/export`, body),
   exports: (id: string) => request<{ exports: BulkExport[] }>('GET', `${base}/${id}/exports`),
 }
 

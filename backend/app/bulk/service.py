@@ -75,6 +75,7 @@ def clean_options(action: str, raw: dict, *, admin_text_check=True) -> dict:
         text = " ".join(str(raw.get("instruction") or "").split())[:PROMPT_MAX]
         opts["instruction"] = text
         opts["magic_prompt"] = raw.get("magic_prompt") if raw.get("magic_prompt") in ("off", "auto", "on") else "off"
+        opts["negative"] = " ".join(str(raw.get("negative") or "").split())[:PROMPT_MAX]
         aspect = raw.get("aspect") or ""
         if aspect and aspect not in lib.ASPECTS:
             raise HTTPException(422, f"Unknown shape '{aspect}'")
@@ -251,6 +252,8 @@ def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation)
               "model": model.id, "created_by": {"user_id": batch.user_id, "flow": "bulk"},
               "magic_prompt": prompt_enhance.marker(opts.get("magic_prompt") or "off", False, "edit"),
               "user_prompt": text, "bulk": {"batch_id": batch.id, "item_id": item.id}, **chosen}
+    if opts.get("negative"):
+        params["negative"] = opts["negative"]
     out = MediaItem(id=new_id(), workspace_id=batch.workspace_id, kind="image", origin="generated",
                     title=PurePosixPath(item.filename).stem[:300], tags=[], width=w, height=h)
     db.add(out)

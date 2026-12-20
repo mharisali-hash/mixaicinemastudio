@@ -1,8 +1,8 @@
 """A batch's results as ZIP parts: the pictures, a caption .txt beside each (the layout kohya_ss and
 ai-toolkit read), and metadata.jsonl / captions.csv with what was asked and what the model was told.
 
-Parts stop at PART_FILES pictures or PART_BYTES, whichever comes first, so a 5,000-picture batch downloads
-as a few files a browser and a flaky connection can cope with rather than one 20 GB archive.
+One archive by default, however many pictures (ZIP64, and the download resumes where it stopped). Asked to
+split, parts stop at PART_FILES pictures or PART_BYTES, whichever comes first, for a flaky connection.
 """
 import csv
 import io
@@ -10,6 +10,7 @@ import json
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,10 +25,10 @@ COLUMNS = ("file", "original_file", "original_filename", "action", "instruction"
            "height", "seed", "model", "sha256", "batch", "finished_at")
 
 
-def queue(db: Session, batch: BulkBatch, *, originals: bool, captions: bool) -> Job:
+def queue(db: Session, batch: BulkBatch, *, originals: bool, captions: bool, split: bool = False) -> Job:
     job = Job(workspace_id=batch.workspace_id, type=bs.EXPORT_JOB, priority=EXPORT_PRIORITY,
               user_id=batch.user_id, message="Waiting for a worker",
-              payload={"batch_id": batch.id, "originals": originals, "captions": captions})
+              payload={"batch_id": batch.id, "originals": originals, "captions": captions, "split": split})
     db.add(job)
     db.flush()
     batch.exports = [*(batch.exports or []), job.id][-10:]
@@ -102,8 +103,18 @@ def handle(ctx) -> dict:
         raise RuntimeError("No finished pictures to export yet")
     out_dir = exports_dir(batch.workspace_id)
     out_dir.mkdir(parents=True, exist_ok=True)
-    bs.check_disk()
     root = get_settings().data_dir
+    # the archive stores the pictures again, so the disk must hold a second copy of them
+    need = 0
+    for item in done:
+        g = db.get(Generation, item.result_gen_id)
+        if g is not None and g.file_path and (root / g.file_path).is_file():
+            need += (root / g.file_path).stat().st_size
+    try:
+        bs.check_disk(need * (2 if pl.get("originals") else 1))
+    except HTTPException as e:
+        raise RuntimeError(e.detail) from None
+    max_files, max_bytes = (PART_FILES, PART_BYTES) if pl.get("split") else (None, None)
     parts: list[dict] = []
     part = _Part(out_dir, job.id, 1)
     used: set[str] = set()
@@ -123,7 +134,7 @@ def handle(ctx) -> dict:
             orig = root / rel if rel else None
             extra = orig.stat().st_size if orig is not None and orig.is_file() else 0
         size = src.stat().st_size + extra
-        if part.rows and (len(part.rows) >= PART_FILES or part.bytes + size > PART_BYTES):
+        if part.rows and max_files and (len(part.rows) >= max_files or part.bytes + size > max_bytes):
             parts.append(part.close())
             part = _Part(out_dir, job.id, len(parts) + 1)
             used = set()

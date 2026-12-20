@@ -464,7 +464,7 @@ def make_edits(body: ImageEditIn, db: Session, cur: CurrentUser, extra: dict | N
         sw, sh = lib._image_dims(sources[0][1])
         w, h = lib.size_for_ratio(sw, sh) if sw and sh else lib.size_for_aspect("1:1")
     instruction = mn.ref_preamble(mentioned.ref_labels, len(sources) + 1) + mentioned.prompt
-    magic = prompt_enhance.marker(body.magic_prompt or "off", body.prompt_enhanced, "edit",
+    magic = prompt_enhance.marker(body.magic_prompt, body.prompt_enhanced, "edit", default="off",
                                   brand_kit_id=body.brand_kit_id)
     title = (body.title or "").strip() or f"Edit · {lib.short_title(mn.plain(body.instruction).strip(), 5)}"
     edit_of = [{"media_id": m, "generation_id": g.id} for m, g in sources]
@@ -472,6 +472,8 @@ def make_edits(body: ImageEditIn, db: Session, cur: CurrentUser, extra: dict | N
               "reference_ids": [g.id for _, g in sources] + mentioned.ref_ids, "model": model.id,
               "created_by": {"user_id": cur.id, "flow": "image_edit_set" if body.set_size else "image_edit"},
               "magic_prompt": magic, "user_prompt": mentioned.prompt.strip(), **chosen}
+    if (body.negative or "").strip():
+        params["negative"] = body.negative.strip()
     if mentioned.mentions:
         params["mentions"] = mentioned.mentions
     if body.template_id:

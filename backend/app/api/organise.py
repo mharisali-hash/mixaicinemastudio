@@ -1,7 +1,7 @@
 """Folders, favourites, saved filters and batch actions for the Library (contract v8, P4)."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -209,8 +209,9 @@ def media_batch(body: BatchIn, db: Session = Depends(get_db), cur: CurrentUser =
     if body.action == "move":
         fid = opts.get("folder_id")
         return _move(db, cur, body.refs, fid if isinstance(fid, str) and fid else None)
+    limit = org.DOWNLOAD_MAX if body.action == "download" else org.MAX_REFS
     try:
-        found, skipped = org.resolve_many(db, cur.workspace_id, body.refs)
+        found, skipped = org.resolve_many(db, cur.workspace_id, body.refs, limit)
     except org.OrganiseError as e:
         raise _err(e) from None
     out = BatchOut(action=body.action, skipped=skipped)
@@ -277,6 +278,48 @@ def media_batch(body: BatchIn, db: Session = Depends(get_db), cur: CurrentUser =
         out.skipped += more
         out.done = [r.ref for r in found if r.ref not in {s["ref"] for s in more}]
         out.jobs = [job_out(job)]
+    db.commit()
+    return out
+
+
+@router.post("/media/download-all", response_model=BatchOut)
+def download_view(
+    kind: Literal["image", "video", "audio", "model"] | None = None,
+    origin: Literal["generated", "upload", "project"] | None = None,
+    q: str | None = Query(None, max_length=200),
+    tag: str | None = Query(None, max_length=40),
+    include: str | None = None,
+    folder_id: str | None = None,
+    favourite: bool = False,
+    home: str | None = Query(None, max_length=120),
+    include_home: str | None = Query(None, max_length=400),
+    db: Session = Depends(get_db),
+    cur: CurrentUser = Depends(require_editor),
+):
+    """Everything GET /media would list with the same filter, as one zip: the grid only loads a page at a time."""
+    if folder_id:
+        _owned(db, cur, folder_id)
+    sc = org.scope(db, cur.workspace_id, cur.id, folder_id, favourite)
+    refs: list[str] = []
+    cursor = None
+    while len(refs) < org.DOWNLOAD_MAX:
+        rows, cursor = lib.list_media(db, cur.workspace_id, kind=kind, origin=origin, q=q, tag=tag,
+                                      include_project="project" in (include or "").split(","), limit=lib.MAX_LIMIT,
+                                      cursor=cursor, scope=sc, want=vis.wanted(cur), home=lib.home_of(home),
+                                      include_home=[h for h in map(lib.home_of, (include_home or "").split(",")) if h],
+                                      ready_only=True)
+        refs += [org.ref_of(r) for r in rows]
+        if not cursor:
+            break
+    if not refs:
+        raise HTTPException(422, "Nothing finished to download here")
+    found, skipped = org.resolve_many(db, cur.workspace_id, refs[:org.DOWNLOAD_MAX], org.DOWNLOAD_MAX)
+    try:
+        job, more = org.queue_zip(db, cur.workspace_id, found, cur.id)
+    except org.OrganiseError as e:
+        raise HTTPException(422, str(e)) from None
+    out = BatchOut(action="download", skipped=skipped + more, jobs=[job_out(job)])
+    out.done = [r.ref for r in found if r.ref not in {s["ref"] for s in more}]
     db.commit()
     return out
 
