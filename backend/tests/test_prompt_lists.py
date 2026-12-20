@@ -47,3 +47,31 @@ def test_plain_heading_lists_and_plain_prompts():
     # a label on its own line goes; capitals inside a sentence stay
     assert pl.expand("IDENTITY LOCK\nA man, 40, in a NASA jacket.\nShots:\n- close-up\n- wide", 1) == [
         "A man, 40, in a NASA jacket. Close-up"]
+
+
+BULLETED = """• IDENTITY LOCK (highest priority): A woman in her late twenties, oval face.
+• olive skin, long dark wavy hair
+• FRAMING: Medium shot from the waist up, plain background, 85mm lens.
+• SCENE RULE: Select exactly ONE single setting from the list below. Use ONLY that one setting. Do not combine, blend, or reference any other setting. Show only one location, one time of day, one pose per image.
+on a quiet beach at golden hour
+in a sunlit cafe by a large window
+on a rainy city street at night
+• POSES:
+- standing with one hand in her hair
+- sitting with her chin on her hand
+
+Shot on film, soft grain."""
+
+
+def test_labelled_bullet_blocks_stay_fixed_and_the_lists_rotate():
+    got = pl.expand(BULLETED, 6)
+    assert got[0] == ("A woman in her late twenties, oval face. Olive skin, long dark wavy hair. Medium shot from the "
+                      "waist up, plain background, 85mm lens. On a quiet beach at golden hour. Standing with one hand "
+                      "in her hair. Shot on film, soft grain.")
+    assert len({p.split("lens. ")[1] for p in got}) == 6
+    assert not any(w in p.lower() for p in got for w in ("select", "identity", "framing", "rule", "poses"))
+
+
+def test_inline_choices_after_the_label():
+    got = pl.expand("A red kite.\nBACKGROUNDS: blue sky; storm clouds; sunset", 3)
+    assert got == ["A red kite. Blue sky", "A red kite. Storm clouds", "A red kite. Sunset"]

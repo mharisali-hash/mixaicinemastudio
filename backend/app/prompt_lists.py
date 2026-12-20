@@ -5,9 +5,12 @@ a line saying "pick one of these". An image model can't pick; it paints every wo
 with the same (first) background. Here the fixed text stays word for word, each list gives one item per picture,
 and the picking rules and list labels, which are only there for a reader, are left out.
 
-Lists are lines starting with -, *, • or 1. / 1) ; or plain lines under a heading such as "Scenes:" or
-"Poses:"; or {a|b|c} in the text. The pairing turns each round, so 10 scenes x 10 poses gives 100 different
-pictures.
+The prompt is read as sections. A section starts at a label ("IDENTITY LOCK (highest priority): ...",
+"FRAMING: ...", "Poses:"), with or without a bullet in front. A label naming scenes, settings, poses and the
+like, or a line saying "from the list below", starts a list: the lines under it (bulleted, numbered or plain)
+are its choices, or "a; b; c" after the label. Lines under any other label are fixed words, bullets or not.
+Bulleted lines with no label above them are a list too, and so is {a|b|c} in the text. The pairing turns each
+round, so 10 scenes x 10 poses gives 100 different pictures.
 """
 import re
 
@@ -18,15 +21,30 @@ LIST_HEAD = re.compile(r"\b(scenes?|settings?|locations?|backgrounds?|places?|po
                        r"expressions?|moods?|angles?|shots?|lighting|times? of day|options?|variations?|list)\b", re.I)
 # a capitals label in front of the words, "IDENTITY LOCK (highest priority):", or alone on its line
 LABEL = re.compile(r"^\s*[A-Z][A-Z0-9&/_-]+(?: [A-Z0-9&/_-]+)*(?:\s*\([^)]{0,40}\))?\s*(?:[:\-–]\s*|$)")
+# a line that says the choices follow
+LIST_RULE = re.compile(r"\b(from the lists?|(?:listed|list) (?:below|above)|one of the following|the following)\b", re.I)
 # sentences that tell a reader how to use the lists; an image model would only try to draw them
 RULE = re.compile(r"\b(select|choose|pick|use only|only that|do not (?:combine|blend|mix|reference|repeat)|"
                   r"from the lists?|(?:listed|list) (?:below|above)|exactly one|only one|one per image|"
                   r"per image|for each image|highest priority|fixed across)\b", re.I)
 
 
-def _heading(line: str) -> bool:
-    s = line.strip()
-    return s.endswith(":") and len(s) <= 80
+def _block(content: str) -> bool:
+    """A section label: capitals ("FRAMING: ...", "IDENTITY LOCK") or a short line ending in a colon."""
+    return bool(LABEL.match(content)) or (content.endswith(":") and len(content) <= 80)
+
+
+def _starts_list(content: str) -> bool:
+    m = LABEL.match(content)
+    name = content[:m.end()] if m else content.split(":", 1)[0] if ":" in content else content
+    return bool(LIST_HEAD.search(name) or LIST_RULE.search(content))
+
+
+def _inline(content: str) -> list[str]:
+    """ "POSES: standing; sitting; walking" -> the three choices."""
+    tail = content.rsplit(":", 1)[-1] if ":" in content else ""
+    parts = [p.strip() for p in re.split(r";|\s\|\s", tail) if p.strip()]
+    return parts if len(parts) >= 2 else []
 
 
 def _clean(text: str) -> str:
@@ -37,38 +55,64 @@ def _clean(text: str) -> str:
 
 def parse(text: str) -> tuple[list, int] | None:
     """[pieces], slots: a piece is fixed words (str) or a list of choices. None when there are no lists."""
-    lines = (text or "").splitlines()
     pieces: list = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if not line.strip():
-            i += 1
-            continue
-        head = _heading(line) and not MARK.match(line)
-        items: list[str] = []
-        j = i + 1 if head else i
-        # marked items, blank lines allowed between them
-        while j < len(lines) and (MARK.match(lines[j]) or (not lines[j].strip() and items)):
-            if m := MARK.match(lines[j]):
-                items.append(m.group(1))
-            j += 1
-        if not items and head and LIST_HEAD.search(line):
-            # plain lines under a "Scenes:" heading, up to a blank line or the next heading
-            while j < len(lines) and lines[j].strip() and not _heading(lines[j]):
-                items.append(lines[j].strip())
-                j += 1
+    section = None          # "list", "fixed", or None before any label
+    items: list[str] = []
+    marked = gap = False
+
+    def close():
+        nonlocal items
         if len(items) >= 2:
-            pieces.append([" ".join(x.split()) for x in items])
-            i = j
+            pieces.append(items)
+        else:
+            pieces.extend(items)  # a list of one is just words
+        items = []
+
+    for line in (text or "").splitlines():
+        if not line.strip():
+            gap = True
+            if section == "fixed":
+                section = None
             continue
-        if len(items) == 1:
-            # a lone bullet is just text
-            pieces.append(items[0])
-            i = j
+        m = MARK.match(line)
+        content = " ".join((m.group(1) if m else line).split())
+        if _block(content):
+            if section == "list":
+                close()
+            if _starts_list(content):
+                section, marked, gap = "list", False, False
+                if inline := _inline(content):
+                    items = inline
+                    content = content[:len(content) - len(content.rsplit(":", 1)[-1]) - 1]
+                # a list's own name ("Scenes:") is a label too, whatever its case
+                if not LABEL.match(content) and ":" in content:
+                    content = content.split(":", 1)[1]
+                pieces.append(content)
+            else:
+                section = "fixed"
+                pieces.append(content)
             continue
-        pieces.append(line.strip())
-        i += 1
+        if section == "list":
+            # after a blank line, a plain line ends a bulleted list, and any line ends a plain one
+            if gap and items and (marked and not m or not marked):
+                close()
+                section = None
+            else:
+                marked = marked or bool(m)
+                items.append(content)
+                gap = False
+                continue
+        if section == "fixed":
+            pieces.append(content)
+        elif m:
+            # bullets with no label above them: a list of their own
+            section, marked, gap = "list", True, False
+            items.append(content)
+        else:
+            pieces.append(content)
+        gap = False
+    if section == "list":
+        close()
     # {a|b} inside the fixed words counts as a list too, swapped in where it stands
     slots = sum(isinstance(p, list) for p in pieces) + sum(len(WILD.findall(p)) for p in pieces if isinstance(p, str))
     return (pieces, slots) if slots else None
