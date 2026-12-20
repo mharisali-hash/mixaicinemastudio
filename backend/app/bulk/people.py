@@ -137,8 +137,9 @@ def _named(people: list[Person]) -> str:
     return f"the {count} {word}" if count != "other" else f"the other {word}"
 
 
-def build(rule: dict, people: list[Person]) -> tuple[str, dict]:
-    """The plain instruction for one picture, and what was seen (for the record)."""
+def build(rule: dict, people: list[Person], fix: bool = False) -> tuple[str, dict]:
+    """The plain instruction for one picture, and what was seen (for the record). fix: the picture is an edit
+    that failed its check, so only the removal is written, and the rest is kept as it is."""
     if not people:
         raise RuntimeError("No person found in this picture")
     if any(p.child for p in people):
@@ -148,6 +149,16 @@ def build(rule: dict, people: list[Person]) -> tuple[str, dict]:
     noun = keep.gender if keep.gender != "unknown" else "person"
     her = {"woman": "her", "man": "his"}.get(keep.gender, "their")
     steps = []
+    if fix:
+        if gone:
+            named = [_named([p]) + _where(p, [keep]) for p in gone] if len(gone) <= 2 else [_named(gone)]
+            steps.append("Remove " + " and ".join(named))
+        else:
+            # the look found nobody extra, but the check did: say it plainly
+            steps.append(f"Keep only the one {noun} and remove everyone else")
+        steps.append("Keep everything else in the picture exactly the same")
+        text = ". ".join(s[0].upper() + s[1:] for s in steps) + "."
+        return text, {"people": [p.model_dump() for p in people], "kept": people.index(keep)}
     if gone:
         # name each removed person by where they stand when that's clear, the group otherwise
         if len(gone) <= 2:
@@ -187,7 +198,7 @@ def run_in_job(ctx, gen: Generation) -> None:
     ctx.progress(0.01, "Checking who is in the picture")
     people = look(path, tick=lambda: ctx.progress(0.01, "Checking who is in the picture"))
     try:
-        text, seen = build(rule, people)
+        text, seen = build(rule, people, fix=bool(rule.get("fix")))
     except RuntimeError:
         gen.params = {**params, "bulk_people": {**rule, "status": "failed", "seen": [p.model_dump() for p in people]}}
         ctx.db.commit()

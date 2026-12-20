@@ -145,3 +145,16 @@ def test_a_members_render_carries_the_safety_negative(client):
         params = {"negative": "blurry"}
         cp.check_before(ctx, gen, params)
     assert params["negative"] == f"blurry, {cp.SAFE_NEGATIVE}"
+
+
+def test_an_edit_of_a_photo_keeps_the_modesty_rules_even_for_an_admin():
+    from types import SimpleNamespace
+
+    from app import content_policy as cp
+
+    admin = SimpleNamespace(is_admin=True, adult_mode_at=None, adult_revoked_at=None, blocked_at=None)
+    src = "3f2a9c1e-0000-4000-8000-000000000001"
+    edit = SimpleNamespace(id="3f2a9c1e-0000-4000-8000-000000000002", params={"reference_ids": [src], "edit_of": [{"generation_id": src}]})
+    words = SimpleNamespace(id="g3", params={})
+    assert cp.nudity_ok(admin, edit) is False
+    assert cp.nudity_ok(admin, words) is True

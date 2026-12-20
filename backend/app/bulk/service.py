@@ -256,17 +256,20 @@ def apply_prompts(db: Session, batch: BulkBatch, data: bytes) -> dict:
 
 # ---------------------------------------------------------------- queueing one picture
 
-def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation) -> Job:
+def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation, fix: dict | None = None) -> Job:
+    """fix: {"text": ..., "of": failed generation} edits a result that failed its check instead of the upload."""
     opts = batch.options or {}
-    text = instruction_for(batch, item, db)
+    text = fix["text"] if fix else instruction_for(batch, item, db)
     people = opts.get("people")
-    if people and not item.instruction:
+    if fix:
+        people = {**people, "fix": True} if people and fix["text"] == PEOPLE_FIX else None
+    if people and (fix or not item.instruction):
         # the job looks at the picture first and writes the real instruction (app.bulk.people)
-        text = "Waiting for the people check"
+        text = PEOPLE_FIX
     if not text:
         raise ValueError("No instruction for this picture")
     model, chosen = mc.choose(opts.get("model") or None, "edit", text, refs=1)
-    if opts.get("aspect"):
+    if opts.get("aspect") and not fix:
         w, h = lib.size_for_aspect(opts["aspect"])
     else:
         sw, sh = lib._image_dims(source)
@@ -275,11 +278,13 @@ def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation)
               "edit_of": [{"media_id": item.media_id, "generation_id": source.id}], "reference_ids": [source.id],
               "model": model.id, "created_by": {"user_id": batch.user_id, "flow": "bulk"},
               "magic_prompt": prompt_enhance.marker(opts.get("magic_prompt") or "off", False, "edit"),
-              "user_prompt": text, "bulk": {"batch_id": batch.id, "item_id": item.id}, **chosen}
+              "user_prompt": text, "bulk": {"batch_id": batch.id, "item_id": item.id,
+                                            **({"fix_of": fix["of"].id} if fix else {})}, **chosen}
     if opts.get("negative"):
         params["negative"] = opts["negative"]
-    if people and not item.instruction:
+    if people and (fix or not item.instruction):
         params["bulk_people"] = {**people, "status": "pending"}
+    if fix or (people and not item.instruction):
         # the written instruction is already plain; nothing for the prompt writer to do
         params["magic_prompt"] = prompt_enhance.marker("off", False, "edit")
     out = MediaItem(id=new_id(), workspace_id=batch.workspace_id, kind="image", origin="generated",
@@ -341,6 +346,10 @@ def queue_item(db: Session, batch: BulkBatch, item: BulkItem, *, priority: int, 
         item.status, item.error = "failed", getattr(e, "detail", None) or str(e)
         item.finished_at = utcnow()
         return None
+    return _attach(batch, item, job, priority, parent_job_id)
+
+
+def _attach(batch: BulkBatch, item: BulkItem, job: Job, priority: int, parent_job_id: str | None = None) -> Job:
     job.priority = priority
     job.user_id = batch.user_id
     job.payload = {**(job.payload or {}), "bulk_item_id": item.id, "bulk_batch_id": batch.id,
@@ -366,23 +375,53 @@ def sync_item(db: Session, item: BulkItem, job: Job) -> None:
         item.status, item.error = "done", None
         item.result_gen_id = g.id if g is not None else None
         item.prompt_used = (g.prompt if g is not None else None) or None
+        if g is not None:
+            _drop_fixed(db, g)
         verdict = ((g.params or {}).get("bulk_check") if g is not None else None) or {}
         if verdict.get("ok") is False:
-            _failed_check(db, item, g, verdict)
+            _failed_check(db, item, g, verdict, job)
     elif job.status == "failed":
         item.status, item.error = "failed", (job.error or "Failed")[:2000]
+        g = db.get(Generation, job.generation_id or "")
+        if g is not None and (old := db.get(Generation, ((g.params or {}).get("bulk") or {}).get("fix_of") or "")):
+            # the fix itself didn't run: the picture that failed its check waits for a person instead
+            item.status, item.result_gen_id = "review", old.id
+            item.error = f"The fix didn't run: {(job.error or 'failed')[:300]}"
     else:
         item.status = "cancelled"
 
 
-REMAKES = 1  # after a failed check: one more go with another seed, then a person looks
+REMAKES = 1  # after a failed check: one more go (a fix of that result, or another seed), then a person looks
+# a fix written by the people check: it looks at the failed result and names who to remove
+PEOPLE_FIX = "Waiting for the people check"
 
 
-def _failed_check(db: Session, item: BulkItem, g: Generation, verdict: dict) -> None:
+def _drop_fixed(db: Session, g: Generation) -> None:
+    """A fix is a new picture made from the one that failed its check; the failed one goes."""
+    old = db.get(Generation, ((g.params or {}).get("bulk") or {}).get("fix_of") or "")
+    out = db.get(MediaItem, old.target_id) if old is not None and old.target_type == "media" else None
+    if out is not None and out.workspace_id == g.workspace_id:
+        lib.delete_item(db, out)
+
+
+def _failed_check(db: Session, item: BulkItem, g: Generation, verdict: dict, job: Job | None = None) -> None:
     batch = db.get(BulkBatch, item.batch_id)
     said = f"The check answered {verdict.get('answer')} to: {verdict.get('question')}"
+    opts = (batch.options or {}) if batch is not None else {}
+    already_fixed = bool(((g.params or {}).get("bulk") or {}).get("fix_of"))
+    fix = (opts.get("check") or {}).get("fix") or (PEOPLE_FIX if opts.get("people") else None)
+    if batch is not None and batch.action == "edit" and fix and not already_fixed:
+        # edit the picture that failed, rather than making the same mistake again from the upload; try-outs too
+        try:
+            new = _edit_job(db, batch, item, g, fix={"text": fix, "of": g})
+        except (ValueError, HTTPException) as e:
+            item.status, item.error = "review", f"{said}. The fix couldn't start: {getattr(e, 'detail', e)}"[:2000]
+            return
+        _attach(batch, item, new, job.priority if job is not None else SAMPLE_PRIORITY)
+        item.error = said[:2000]
+        return
     # LaMa gives the same picture every time, and a preview's verdict is for the admin to see
-    if batch is not None and batch.action == "edit" and not item.sample and item.attempts <= REMAKES:
+    if batch is not None and batch.action == "edit" and not fix and not item.sample and item.attempts <= REMAKES:
         out = db.get(MediaItem, g.target_id) if g.target_type == "media" else None
         if out is not None and out.workspace_id == batch.workspace_id:
             lib.delete_item(db, out)

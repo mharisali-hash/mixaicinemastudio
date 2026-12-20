@@ -27,7 +27,11 @@ def clean(raw) -> dict | None:
     q = " ".join(str(raw.get("question") or "").split())[:QUESTION_MAX]
     if not q:
         return None
-    return {"question": q, "fail_on": "no" if raw.get("fail_on") == "no" else "yes"}
+    out = {"question": q, "fail_on": "no" if raw.get("fail_on") == "no" else "yes"}
+    # what to do to a picture that fails: an edit of that result ("Remove every man; keep the rest the same")
+    if fix := " ".join(str(raw.get("fix") or "").split())[:600]:
+        out["fix"] = fix
+    return out
 
 
 class Answer(BaseModel):

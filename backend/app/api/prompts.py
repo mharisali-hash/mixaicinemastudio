@@ -45,5 +45,5 @@ async def enhance(body: EnhanceIn, db: Session = Depends(get_db), cur: CurrentUs
     style = lib.STYLES[body.style].label if body.style in lib.STYLES else body.style
     return await prompt_enhance.enhance(body.prompt, body.kind, mode=body.mode, model=body.model, style=style,
                                         brand_context=context,
-                                        # an edit starts from a picture, so adult mode doesn't reach it
-                                        modest=not nudity_ok(cur.user, text_only=body.kind != "edit"))
+                                        # an edit starts from a picture: modest for everyone, admins too
+                                        modest=body.kind == "edit" or not nudity_ok(cur.user, text_only=True))

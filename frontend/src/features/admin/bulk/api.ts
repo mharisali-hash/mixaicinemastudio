@@ -18,7 +18,8 @@ export interface BulkOptions {
   words?: string
   keywords?: string
   // edit and remove: one yes/no question the vision model asks of every finished picture; null switches it off
-  check?: { question: string; fail_on: 'yes' | 'no' } | null
+  // fix: an edit of the picture that failed (empty with the people check: it names who to remove)
+  check?: { question: string; fail_on: 'yes' | 'no'; fix?: string } | null
   // edit: look at each picture first and write its own instruction (who to keep, background, new outfit)
   people?: PeopleRule | null
 }

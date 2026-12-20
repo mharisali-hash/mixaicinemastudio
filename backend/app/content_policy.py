@@ -281,9 +281,12 @@ def adult_mode(user) -> bool:
 
 
 def nudity_ok(user, gen=None, *, text_only: bool = False) -> bool:
-    """Whether the modesty rules are off for this work. Admins: always. Adult mode: only for a job with no input
-    picture; with no generation to look at, only when the caller knows it is words alone."""
+    """Whether the modesty rules are off for this work. Never for a job with an input picture. Otherwise admins
+    always; adult mode only when the caller knows it is words alone (no generation to look at)."""
     if user is None:
+        return False
+    if gen is not None and has_input_picture(gen):
+        # a picture of someone went in: nobody, admins included, gets it back with fewer clothes
         return False
     if user.is_admin:
         return True
@@ -389,7 +392,8 @@ def check_after(ctx, gen, path: Path, media_type: str) -> None:
     db, job = ctx.db, ctx.job
     user = _owner(db, job)
     # the full check already refuses any nudity, children's included
-    full = get_settings().content_check_pictures and not nudity_ok(user, gen)
+    # an edit of a photo is always looked at in full: undressing a real person is refused whoever asks
+    full = (get_settings().content_check_pictures or has_input_picture(gen)) and not nudity_ok(user, gen)
     ask = picture_refusal if full else minor_look
     look = path
     if media_type.startswith("video/"):

@@ -80,3 +80,70 @@ def test_the_rule_refuses_undressing_words(client):
     r = client.post("/api/admin/bulk", json={"name": "x", "action": "edit",
                                              "options": {"people": {"on": True, "outfit": "a bikini"}}})
     assert r.status_code == 422 and "real people" in r.text
+
+
+# ---------------------------------------------------------------- a failed check is fixed, not remade
+
+@pytest.fixture
+def eye(monkeypatch):
+    from app.bulk import check as bc
+
+    said = {"answers": []}
+
+    def fake(role, msgs, **kw):
+        return SimpleNamespace(data=bc.Answer(answer=said["answers"].pop(0) if said["answers"] else "no"))
+    monkeypatch.setattr(bc, "vision_model", lambda: "qwen-vl")
+    monkeypatch.setattr(bc, "chat_sync", fake)
+    return said
+
+
+def _gens(rows):
+    with SessionLocal() as db:
+        out = [db.get(Generation, r.result_gen_id) for r in rows]
+        db.expunge_all()
+    return out
+
+
+def test_a_try_out_that_fails_is_fixed_with_the_written_fix(client, fast_driver, eye):
+    from app.models import MediaItem
+    from sqlalchemy import select
+
+    bid = make_batch(client, instruction="white background", check={
+        "question": "Is any man still visible?", "fail_on": "yes", "fix": "Remove every man. Keep the rest the same."})
+    fill(client, bid, 1)
+    eye["answers"] = ["yes", "no"]
+    client.post(f"/api/admin/bulk/{bid}/preview")
+    drain(fast_driver)
+    [row] = items(bid)
+    assert row.status == "done" and row.prompt_used == "Remove every man. Keep the rest the same."
+    [g] = _gens([row])
+    first = g.params["bulk"]["fix_of"]
+    assert g.params["reference_ids"] == [first] and g.params["magic_prompt"]["status"] == "off"
+    with SessionLocal() as db:
+        # the failed first go is gone; only the fixed picture is left
+        outs = db.scalars(select(MediaItem).where(MediaItem.origin == "generated", MediaItem.removed_at.is_(None))).all()
+        assert [m.generation_id for m in outs] == [g.id]
+
+
+def test_a_fix_that_still_fails_waits_for_a_person(client, fast_driver, eye):
+    bid = make_batch(client, check={"question": "Is any man still visible?", "fail_on": "yes", "fix": "Remove every man."})
+    fill(client, bid, 1)
+    eye["answers"] = ["yes", "yes"]
+    client.post(f"/api/admin/bulk/{bid}/run")
+    drain(fast_driver)
+    [row] = items(bid)
+    assert row.status == "review" and "answered yes" in row.error and row.prompt_used == "Remove every man."
+
+
+def test_with_the_people_rule_the_fix_names_who_is_left(client, fast_driver, eye, seen):
+    bid = make_batch(client, instruction="", people={"on": True, "keep": "woman"},
+                     check={"question": "Is any man still visible?", "fail_on": "yes"})
+    fill(client, bid, 1)
+    # the first look sees both, the edit misses the man, the second look (of the result) still finds him
+    seen.extend([[M(0.2), W(0.7)], [M(0.15), W(0.6)]])
+    eye["answers"] = ["yes", "no"]
+    client.post(f"/api/admin/bulk/{bid}/run")
+    drain(fast_driver)
+    [row] = items(bid)
+    assert row.status == "done"
+    assert row.prompt_used == "Remove the man on the left. Keep everything else in the picture exactly the same."
