@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import library as lib
 from app.limits import PROMPT_MAX
-from app.mcp_server import TOOL_FEATURE, _item, _job, _shoot_product, acting, tool
+from app.mcp_server import TOOL_FEATURE, _item, _job, _origin, _shoot_product, acting, tool
 from app.models import Job, MediaItem
 from app.schemas import ImageControlIn, Img2ImgIn, JobOut, MediaItemOut
 
@@ -425,4 +425,178 @@ def product_shoot_callouts(
         return _item(api_ps.callouts(body, db=db, cur=cur))
 
 
-TOOL_FEATURE.update({"image_to_image": "image", "image_from_map": "image"})
+
+# ---------------------------------------------------------------- dubbing
+
+@tool("generate", title="Dub a video")
+def dub_video(
+    ctx: Context,
+    video_id: Annotated[str, Field(description="A finished video: media_id or generation_id")],
+    targets: Annotated[list[str], Field(min_length=1, max_length=8, description="Languages to dub into, e.g. "
+                                                                               "ur, en, ar, hi")],
+    source_language: Annotated[str | None, Field(max_length=12, description="Empty or auto: detected")] = None,
+    speakers: Annotated[int | None, Field(ge=1, le=12, description="Empty: counted automatically")] = None,
+    keep_background: Annotated[bool, Field(description="Keep the music and sound under the new voices")] = True,
+    title: Annotated[str | None, Field(max_length=200)] = None,
+) -> dict:
+    """Start dubbing a video into other languages. It runs in steps (listen, translate, voices, mix) and
+    stops for review after some; call get_dub to see where it is and continue_dub to go on."""
+    from app.api import dub as api_dub
+    from app.dub.schemas import DubIn, DubSettingsIn
+
+    with acting(ctx, "generate") as (db, cur):
+        out = api_dub.create_dub(DubIn(video_id=video_id, targets=targets, source_language=source_language,
+                                       speakers=speakers or "auto", title=title,
+                                       settings=DubSettingsIn(keep_background=keep_background)), db=db, cur=cur)
+        return _dub(db, out)
+
+
+def _dub(db, out: dict) -> dict:
+    keep = ("id", "title", "source_language", "targets", "stage", "stages", "duration_s", "segment_count",
+            "speaker_count")
+    data = {("dub_id" if k == "id" else k): out.get(k) for k in keep}
+    data["languages_done"] = sorted(out.get("tracks") or {})
+    if out.get("job"):
+        data["job"] = _job(out["job"])
+    review = [k for k, v in (out.get("stages") or {}).items() if isinstance(v, dict) and v.get("status") == "review"]
+    data["next"] = ("continue_dub to accept the reviewed step and run the next" if review else
+                    "wait_for_job with job.job_id, then get_dub" if data.get("job") and data["job"]["status"]
+                    in ("queued", "running") else
+                    "export_dub once every language is done" if data["languages_done"] else "get_dub")
+    return data
+
+
+@tool("read", title="Dub status")
+def get_dub(ctx: Context, dub_id: Annotated[str, Field()]) -> dict:
+    """Where a dub is: each step's status, and which languages are finished."""
+    from app.api import dub as api_dub
+
+    with acting(ctx, "read") as (db, cur):
+        return _dub(db, api_dub.pj.dub_out(db, api_dub._owned(db, cur, dub_id), light=True))
+
+
+@tool("generate", title="Continue a dub")
+def continue_dub(ctx: Context, dub_id: Annotated[str, Field()]) -> dict:
+    """Accept the step waiting for review and run the next one."""
+    from app.api import dub as api_dub
+
+    with acting(ctx, "generate") as (db, cur):
+        return _dub(db, api_dub.continue_dub(dub_id, db=db, cur=cur))
+
+
+@tool("generate", title="Export a dub")
+def export_dub(
+    ctx: Context,
+    dub_id: Annotated[str, Field()],
+    langs: Annotated[list[str], Field(min_length=1, max_length=8)],
+    default_lang: Annotated[str, Field(max_length=12)],
+    subtitles: Annotated[Literal["none", "srt", "burn"], Field()] = "none",
+    include_original: Annotated[bool, Field()] = True,
+) -> dict:
+    """One video with the dubbed languages as audio tracks (and subtitles if asked), as a new version of the
+    source video in the Library."""
+    from app.api import dub as api_dub
+    from app.dub.schemas import DubExportIn
+
+    with acting(ctx, "generate") as (db, cur):
+        out = api_dub.export(dub_id, DubExportIn(langs=langs, default_lang=default_lang, subtitles=subtitles,
+                                                 include_original=include_original), db=db, cur=cur)
+        return _out(db, out)
+
+
+# ---------------------------------------------------------------- remix
+
+@tool("generate", title="Remix recipes")
+def list_remix_recipes(ctx: Context) -> dict:
+    """What a song can be remixed into (new beat, new voice, key and tempo, mashup, effects...), and which
+    are available right now."""
+    from app.api import remix as api_remix
+
+    with acting(ctx, "generate") as (db, cur):
+        return api_remix.recipes(db=db, cur=cur)
+
+
+@tool("generate", title="Remix a song")
+def remix_song(
+    ctx: Context,
+    sources: Annotated[list[str], Field(min_length=1, max_length=3, description="Songs: media_id (a mashup takes "
+                                                                               "two or three)")],
+    recipes: Annotated[list[dict], Field(max_length=8, description='Steps, e.g. [{"recipe": "new_beat", '
+                                                                   '"options": {"style": "lofi"}}]. Ids from '
+                                                                   'list_remix_recipes')] = [],  # noqa: B006
+    auto: Annotated[bool, Field(description="Let the studio pick a good set of versions")] = False,
+) -> dict:
+    """New versions of a song. Each recipe makes one version, a new Library item."""
+    from app.api import remix as api_remix
+
+    if not recipes and not auto:
+        raise ToolError("Give recipes, or auto=true")
+    with acting(ctx, "generate") as (db, cur):
+        body = api_remix.RemixIn(sources=sources, auto=auto,
+                                 recipes=[api_remix.RemixStep.model_validate(r) for r in recipes])
+        return _out(db, api_remix.make(body, db=db, cur=cur))
+
+
+# ---------------------------------------------------------------- story books
+
+@tool("generate", title="Narrate a story book")
+def narrate_story(
+    ctx: Context,
+    story: Annotated[dict, Field(description='{"language": "en", "cast": {"narrator": {"design": {"description": '
+                                             '"warm gentle storyteller, female, 40s"}}, "Pip": {"preset": "..."}}, '
+                                             '"pages": [{"key": "p1", "lines": [{"speaker": "narrator", "text": '
+                                             '"..."}]}], "music": {"prompt": "soft lullaby"}}')],
+) -> dict:
+    """Every line spoken in its character's voice, one MP3 per page and the whole book, with music under it
+    if asked. When the job is done, get_story_files gives the links; make_story_video turns it into a
+    read-along video."""
+    from app.api import stories as api_st
+
+    with acting(ctx, "generate") as (db, cur):
+        out = api_st.story_audio(api_st.StoryAudioIn.model_validate(story), db=db, cur=cur)
+        return {**_job(out["job"]), "next": "wait_for_job with job_id, then get_story_files"}
+
+
+@tool("generate", title="Story read-along video")
+def make_story_video(
+    ctx: Context,
+    audio_job: Annotated[str, Field(description="The finished narrate_story job_id")],
+    pages: Annotated[list[dict], Field(min_length=1, max_length=200, description='One picture per page: '
+                                                                                 '[{"key": "p1", "media_id": "..."}]')],
+    aspect: Annotated[Literal["16:9", "9:16"], Field()] = "16:9",
+    title: Annotated[str | None, Field(max_length=200, description="A title card at the start")] = None,
+    captions: Annotated[bool, Field()] = True,
+) -> dict:
+    """Each page's picture (or clip) for as long as its narration, with captions."""
+    from app.api import stories as api_st
+
+    with acting(ctx, "generate") as (db, cur):
+        body = api_st.StoryVideoIn(audio_job=audio_job, aspect=aspect, captions=captions,
+                                   pages=[api_st.StoryPicture.model_validate(p) for p in pages],
+                                   title_card=api_st.TitleCard(title=title) if title else None)
+        out = api_st.story_video(body, db=db, cur=cur)
+        return {**_job(out["job"]), "next": "wait_for_job with job_id, then get_story_files"}
+
+
+@tool("read", title="Story files")
+def get_story_files(ctx: Context, job_id: Annotated[str, Field()]) -> dict:
+    """Download links (ten minutes) for a finished story narration or video: page MP3s, the full book, the
+    video and its subtitles. Files are kept for 7 days."""
+    from app import file_links, stories
+
+    with acting(ctx, "read") as (db, cur):
+        job = db.get(Job, job_id)
+        if job is None or job.workspace_id != cur.workspace_id or job.type not in (stories.AUDIO_JOB,
+                                                                                   stories.VIDEO_JOB):
+            raise ToolError("No story job with that id")
+        if job.status != "done":
+            return {**_job(job), "next": "wait_for_job with job_id"}
+        origin = _origin(ctx)
+        return {"job_id": job.id, "files": {n: file_links.story_url(job.id, job.workspace_id, n, origin)
+                                            for n in sorted(stories.file_names(job.result))}}
+
+
+TOOL_FEATURE.update({"image_to_image": "image", "image_from_map": "image", "dub_video": "dub", "get_dub": "dub",
+                     "continue_dub": "dub", "export_dub": "dub", "list_remix_recipes": "audio",
+                     "remix_song": "audio", "narrate_story": "stories", "make_story_video": "stories",
+                     "get_story_files": "stories"})

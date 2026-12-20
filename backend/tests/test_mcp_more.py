@@ -1,9 +1,16 @@
 """The later MCP tools (app.mcp_more): uploads, models, image-to-image, maps, zips and Product Shoot's tabs."""
 import base64
 
+from app import venv_runner
 from tests.test_api_tokens import _mint, flags, login  # noqa: F401  (fixtures)
+from tests.test_audio_edit import upload_video
+from tests.test_dub import llm  # noqa: F401  (fixture)
 from tests.test_library import png_bytes
 from tests.test_mcp import ACCEPT, Mcp, _drain  # noqa: F401
+from tests.test_remix import clicks, upload_audio
+from tests.test_stories import BOOK, fake_runner, run_all
+from tests.test_storyboard import _run_all
+from tests.test_transcribe import talking_clip
 
 
 def _m(client, anon):
@@ -80,3 +87,47 @@ def test_shop_tabs(client, anon, fast_driver):
     mock = m.call_json("product_shoot_mockups", design_id=photo["media_id"], kinds=["box"])
     assert mock["items"]
     assert isinstance(m.call_json("product_shoot_products")["products"], list)
+
+
+# ---------------------------------------------------------------- dubbing, remix, story books
+
+def test_dub_runs_to_the_end_and_exports(client, anon, tmp_path, fast_driver, llm):  # noqa: F811
+    m = _m(client, anon)
+    video = upload_video(client, talking_clip(tmp_path / "talk.mp4"))
+    d = m.call_json("dub_video", video_id=video["id"], targets=["ur"])
+    assert d["dub_id"] and d["job"]["job_id"]
+    for _ in range(12):
+        _run_all(fast_driver)
+        d = m.call_json("get_dub", dub_id=d["dub_id"])
+        if d["languages_done"]:
+            break
+        if "continue_dub" in d["next"]:
+            d = m.call_json("continue_dub", dub_id=d["dub_id"])
+    assert d["languages_done"] == ["ur"] and "export_dub" in d["next"]
+    out = m.call_json("export_dub", dub_id=d["dub_id"], langs=["ur"], default_lang="ur")
+    assert out["job"]["job_id"] and out["generation_id"]
+
+
+def test_remix_recipes_and_a_version(client, anon, tmp_path, fast_driver):
+    m = _m(client, anon)
+    got = m.call_json("list_remix_recipes")
+    assert {"lofi", "key_tempo"} <= {r["id"] for r in got["recipes"]}
+    song = upload_audio(client, clicks(tmp_path / "a.wav", 100, 6.0), title="Alpha")
+    assert m.call("remix_song", sources=[song["id"]])["isError"]
+    out = m.call_json("remix_song", sources=[song["id"]], recipes=[{"recipe": "lofi"}])
+    assert len(out["items"]) == 1 and out["jobs"]
+    _drain(fast_driver)
+
+
+def test_story_book_by_mcp_with_signed_files(client, anon, monkeypatch):
+    m = _m(client, anon)
+    monkeypatch.setattr(venv_runner, "run", fake_runner([]))
+    job = m.call_json("narrate_story", story=BOOK)
+    early = m.call_json("get_story_files", job_id=job["job_id"])
+    assert "next" in early
+    run_all()
+    files = m.call_json("get_story_files", job_id=job["job_id"])["files"]
+    assert {"p1.mp3", "p2.mp3", "full.mp3"} <= set(files)
+    r = anon.get(files["full.mp3"].removeprefix("http://testserver"))
+    assert r.status_code == 200 and len(r.content) > 1000
+    assert anon.get(files["full.mp3"].removeprefix("http://testserver") + "x").status_code == 404

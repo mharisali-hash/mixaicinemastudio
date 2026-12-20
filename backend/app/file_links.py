@@ -34,3 +34,19 @@ def read(signed: str) -> tuple[str, str] | None:
 
 def url_for(g: Generation, origin: str) -> str:
     return f"{origin.rstrip('/')}/api/files/{sign(g)}"
+
+
+# story books keep their pages' files beside the job, not in the Library, so their links name the job and file
+def story_url(job_id: str, workspace_id: str, name: str, origin: str) -> str:
+    signed = _serializer().dumps({"j": job_id, "w": workspace_id, "n": name})
+    return f"{origin.rstrip('/')}/api/files/story/{signed}"
+
+
+def read_story(signed: str) -> tuple[str, str, str] | None:
+    try:
+        data = _serializer().loads(signed, max_age=TTL_S)
+    except (BadSignature, SignatureExpired):
+        return None
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ("j", "w", "n")):
+        return None
+    return data["j"], data["w"], data["n"]
