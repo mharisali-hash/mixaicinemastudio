@@ -209,6 +209,10 @@ def generate_image(
                                                                     "folder. count is ignored")] = None,
     with_sheet: Annotated[bool, Field(description="With set_size: also one picture with the whole set laid "
                                                   "out on a single sheet")] = False,
+    magic_prompt: Annotated[Literal["off", "auto", "on"] | None,
+                            Field(description="Prompt correction. off: use the words exactly as written, sets "
+                                              "included (one prompt per line, or the same words with a new seed "
+                                              "each)")] = None,
 ) -> dict:
     """Make pictures from a text prompt. Returns the new Library items and their jobs: one per picture, or on
     the fast models one job that makes several items at once (get_media on each item once it is done). With
@@ -216,7 +220,8 @@ def generate_image(
     with acting(ctx, "generate") as (db, cur):
         out = library.generate_images(ImageGenerateIn(prompt=prompt, aspect=aspect, count=count, negative=negative,
                                                       style=style, seed=seed, model=model, part_of=part_of,
-                                                      set_size=set_size, with_sheet=with_sheet),
+                                                      set_size=set_size, with_sheet=with_sheet,
+                                                      magic_prompt=magic_prompt),
                                       db=db, cur=cur)
         return _batch(out, model=out.model_resolved)
 
@@ -245,6 +250,15 @@ def edit_image(
                                         description="Take away exactly what these words name (\"men\", \"the "
                                                     "text\") and fill in behind it, leaving the rest untouched, "
                                                     "instead of redrawing with the edit model")] = None,
+    negative: Annotated[str | None, Field(max_length=PROMPT_MAX, description="Things to keep out; only edit "
+                                                                             "models that read a negative "
+                                                                             "prompt use it")] = None,
+    model: Annotated[str | None, Field(max_length=60, description="An edit model id, or empty for the "
+                                                                  "default")] = None,
+    magic_prompt: Annotated[Literal["off", "auto", "on"] | None,
+                            Field(description="Prompt correction. off: use the words exactly as written, sets "
+                                              "included (one prompt per line, or the same words with a new seed "
+                                              "each)")] = None,
 ) -> dict:
     """Edit pictures with an instruction ("make it night", "put the hat from picture 2 on her"). With set_size,
     one job makes the whole set: wait on it, then fetch each item with get_media. With remove, the named things
@@ -258,7 +272,8 @@ def edit_image(
             raise ToolError("Say what to change, or what to remove")
         out = library.edit_images(ImageEditIn(source_ids=source_ids, instruction=instruction, aspect=aspect,
                                               count=count, seed=seed, set_size=set_size,
-                                              with_sheet=with_sheet), db=db, cur=cur)
+                                              with_sheet=with_sheet, negative=negative, model=model,
+                                              magic_prompt=magic_prompt), db=db, cur=cur)
         if set_size:
             return {**_batch(out, model=out.model_resolved),
                     "next": "wait_for_job with the one job_id (it finishes after the last picture), then get_media "
@@ -1389,3 +1404,7 @@ async def running():
             yield
         finally:
             endpoint.managers.pop(loop, None)
+
+
+# the studios added after the first set of tools; they register on `server` when imported
+from app import mcp_more  # noqa: E402,F401

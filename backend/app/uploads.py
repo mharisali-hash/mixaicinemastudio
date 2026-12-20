@@ -271,6 +271,24 @@ async def receive(request: Request, folder: Path, profile: Profile = MEDIA) -> R
                     sink.hash.hexdigest(), fields)
 
 
+def from_bytes(data: bytes, filename: str, folder: Path, profile: Profile = MEDIA, title: str | None = None) -> Received:
+    """The same checks as a multipart upload, for bytes that came another way (an MCP tool call)."""
+    if not data:
+        raise HTTPException(422, "The file is empty")
+    sink = _Sink(folder, profile)
+    safe = (Path(filename or "upload").name or "upload").replace('"', "")
+    sink.part.headers = {"content-disposition": f'form-data; name="file"; filename="{safe}"'.encode()}
+    try:
+        sink.headers_finished()
+        sink.part_data(data, 0, len(data))
+        sink.part_end()
+    except BaseException:
+        sink.discard()
+        raise
+    sink.close()
+    return Received(sink.tmp, sink.media_type, sink.size, sink.filename, title, sink.hash.hexdigest(), {})
+
+
 # ---------------------------------------------------------------- probing
 
 @dataclass
