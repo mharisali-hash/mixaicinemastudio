@@ -90,7 +90,7 @@ describe('sign up', () => {
     await user.click(create)
 
     expect(await screen.findByRole('heading', { name: 'Check your inbox' })).toBeInTheDocument()
-    expect(calls.find((c) => c.path === '/auth/signup')?.body).toEqual({ name: 'Nia', email: 'nia@example.com', password: 'short-and-longer' })
+    expect(calls.find((c) => c.path === '/auth/signup')?.body).toEqual({ name: 'Nia', email: 'nia@example.com', password: 'short-and-longer', adult: false })
     await user.click(screen.getByRole('button', { name: 'Send the link again' }))
     expect(await screen.findByText(/Sent again/)).toBeInTheDocument()
     expect(calls.find((c) => c.path === '/auth/verify/resend')?.body).toEqual({ email: 'nia@example.com' })

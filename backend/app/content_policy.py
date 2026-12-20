@@ -270,10 +270,55 @@ def input_ids(params: dict | None, own_id: str | None = None) -> set[str]:
 
 
 def has_input_picture(gen) -> bool:
-    """References, edits, img2img, a start frame, a character or a product: anything the job is built from.
-    Erring wide is the point, a real person's photo must never come back undressed."""
+    """Whether a real photo is anywhere behind this job: an upload, or something made from one, however many
+    steps back. Pictures the app made from words don't count, so an AI character can be edited and animated.
+    Anything that can't be traced counts as a photo: a real person's photo must never come back undressed."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(gen) if hasattr(gen, "_sa_instance_state") else None
+    return _from_photo(db, gen, set())
+
+
+def _from_photo(db, gen, seen: set[str], depth: int = 0) -> bool:
     p = gen.params or {}
-    return bool(input_ids(p, gen.id)) or any(k.endswith("_path") and v for k, v in p.items())
+    if gen.id in seen:
+        return False
+    seen.add(gen.id)
+    if getattr(gen, "kind", None) == "upload" or any(k.endswith("_path") and v for k, v in p.items()):
+        return True
+    ids = input_ids(p, gen.id)
+    if not ids:
+        return False
+    if db is None or depth > 8:
+        return True
+    return any(_id_is_photo(db, i, seen, depth + 1) for i in ids)
+
+
+def _id_is_photo(db, ref: str, seen: set[str], depth: int) -> bool:
+    from sqlalchemy import select
+
+    from app.models import Character, Generation, MediaItem
+
+    if ref in seen:
+        return False
+    if (m := db.get(MediaItem, ref)) is not None:
+        if m.origin != "generated":
+            return True
+        g = db.get(Generation, m.generation_id or "")
+        return g is None or _from_photo(db, g, seen, depth)
+    if (g := db.get(Generation, ref)) is not None:
+        owner = db.get(MediaItem, g.target_id) if g.target_type == "media" else None
+        if owner is not None and owner.origin != "generated":
+            return True
+        return _from_photo(db, g, seen, depth)
+    if db.get(Character, ref) is not None:
+        seen.add(ref)
+        made = db.scalars(select(Generation).where(Generation.target_type == "character",
+                                                   Generation.target_id == ref)).all()
+        # a character with no pictures yet is words alone; one built on a photo carries it in its pictures
+        return any(_from_photo(db, g, seen, depth) for g in made)
+    # an id we can't place (a brand kit, a voice...) could still be a photo somewhere: count it
+    return True
 
 
 def adult_mode(user) -> bool:
@@ -281,18 +326,18 @@ def adult_mode(user) -> bool:
 
 
 def nudity_ok(user, gen=None, *, text_only: bool = False) -> bool:
-    """Whether the modesty rules are off for this work. Never for a job with an input picture. Otherwise admins
-    always; adult mode only when the caller knows it is words alone (no generation to look at)."""
+    """Whether the modesty rules are off for this work. Never for a job built on a real photo. Otherwise admins
+    always, and adult mode too (with no generation to look at, only when the caller knows it is words alone)."""
     if user is None:
         return False
     if gen is not None and has_input_picture(gen):
-        # a picture of someone went in: nobody, admins included, gets it back with fewer clothes
+        # a real photo went in: nobody, admins included, gets that person back with fewer clothes
         return False
     if user.is_admin:
         return True
     if not adult_mode(user):
         return False
-    return text_only if gen is None else not has_input_picture(gen)
+    return text_only if gen is None else True
 
 
 # ---------------------------------------------------------------- the request check

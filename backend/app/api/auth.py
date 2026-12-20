@@ -182,6 +182,9 @@ def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
         return {"detail": CHECK_INBOX}
     except accounts.AccountError as e:
         raise HTTPException(422, str(e)) from None
+    if body.adult:
+        user.adult_mode_at = utcnow()
+        audit.record(db, user, "adult_mode_on", "user", user.id)
     db.commit()
     if s.email_verify and mailer.can_send():
         _send_verify(db, user)

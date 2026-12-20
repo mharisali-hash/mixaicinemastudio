@@ -147,14 +147,45 @@ def test_a_members_render_carries_the_safety_negative(client):
     assert params["negative"] == f"blurry, {cp.SAFE_NEGATIVE}"
 
 
-def test_an_edit_of_a_photo_keeps_the_modesty_rules_even_for_an_admin():
+
+def test_only_a_real_photo_behind_an_edit_keeps_the_modesty_rules(client):
     from types import SimpleNamespace
 
     from app import content_policy as cp
+    from app.db import SessionLocal
+    from app.models import Generation, MediaItem
 
     admin = SimpleNamespace(is_admin=True, adult_mode_at=None, adult_revoked_at=None, blocked_at=None)
-    src = "3f2a9c1e-0000-4000-8000-000000000001"
-    edit = SimpleNamespace(id="3f2a9c1e-0000-4000-8000-000000000002", params={"reference_ids": [src], "edit_of": [{"generation_id": src}]})
-    words = SimpleNamespace(id="g3", params={})
-    assert cp.nudity_ok(admin, edit) is False
-    assert cp.nudity_ok(admin, words) is True
+    with SessionLocal() as db:
+        from sqlalchemy import select
+
+        from app.models import Workspace
+
+        ws = db.scalars(select(Workspace.id)).first()
+        photo = MediaItem(workspace_id=ws, kind="image", origin="upload", title="p", tags=[])
+        made = MediaItem(workspace_id=ws, kind="image", origin="generated", title="m", tags=[])
+        db.add_all([photo, made])
+        db.flush()
+        up = Generation(workspace_id=ws, target_type="media", target_id=photo.id, kind="upload", version=1,
+                        status="ready", prompt="", params={}, seed=0)
+        words = Generation(workspace_id=ws, target_type="media", target_id=made.id, kind="image", version=1,
+                           status="ready", prompt="a woman", params={}, seed=0)
+        db.add_all([up, words])
+        db.flush()
+        photo.generation_id, made.generation_id = up.id, words.id
+
+        def edit(src):
+            g = Generation(workspace_id=ws, target_type="media", target_id=made.id, kind="image", version=2,
+                           status="queued", prompt="x", params={"reference_ids": [src]}, seed=0)
+            db.add(g)
+            db.flush()
+            return g
+
+        assert cp.nudity_ok(admin, edit(photo.id)) is False
+        assert cp.nudity_ok(admin, edit(made.id)) is True
+        # an edit of an edit of the photo is still the photo
+        assert cp.nudity_ok(admin, edit(edit(photo.id).id)) is False
+        assert cp.nudity_ok(admin, edit(edit(made.id).id)) is True
+        # nothing to look things up in: anything that went in counts as a photo
+        assert cp.nudity_ok(admin, SimpleNamespace(id="x", kind="image", params={"reference_ids": [made.id]})) is False
+        db.rollback()

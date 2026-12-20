@@ -91,6 +91,7 @@ class SignupIn(BaseModel):
     email: str = Field(max_length=320)
     password: str = Field(max_length=256)
     name: str = Field(default="", max_length=200)
+    adult: bool = False  # ticked "I'm 18 or older, switch adult content on" (the same as Account → Adult content)
 
 
 class EmailIn(BaseModel):

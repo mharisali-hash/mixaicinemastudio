@@ -67,8 +67,9 @@ export function SignUpPage() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [adult, setAdult] = useState(false)
   const signup = useMutation({
-    mutationFn: () => api.auth.signup({ name: name.trim(), email: email.trim(), password }),
+    mutationFn: () => api.auth.signup({ name: name.trim(), email: email.trim(), password, adult }),
   })
 
   if (me.data) return <Navigate to="/" replace />
@@ -140,6 +141,18 @@ export function SignUpPage() {
           />
           <StrengthHint password={password} id="password-hint" />
         </div>
+        <label className="flex items-start gap-2 text-small text-studio-muted">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-studio-accent"
+            checked={adult}
+            onChange={(e) => setAdult(e.target.checked)}
+          />
+          <span>
+            I&apos;m 18 or older: switch on adult content. Only for made-up people; edits of real photos stay clothed. You can switch it off in
+            Account.
+          </span>
+        </label>
         <Button
           type="submit"
           variant="primary"

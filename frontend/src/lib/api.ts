@@ -393,7 +393,7 @@ export const api = {
     me: () => get<User>('/auth/me'),
     // contract v38
     config: () => get<AuthConfig>('/auth/config'),
-    signup: (body: { email: string; password: string; name: string }) => post<{ detail: string }>('/auth/signup', body),
+    signup: (body: { email: string; password: string; name: string; adult?: boolean }) => post<{ detail: string }>('/auth/signup', body),
     resendVerification: (email?: string) => post<{ detail: string }>('/auth/verify/resend', email ? { email } : {}),
     forgot: (email: string) => post<{ detail: string }>('/auth/forgot', { email }),
     reset: (token: string, password: string) => post<User>('/auth/reset', { token, password }),
