@@ -154,7 +154,7 @@ describe('Admin: Bulk', () => {
 
   it('turns on the people check, which stands in for the instruction', async () => {
     const current = batch()
-    const calls = mockApi((method, path) => {
+    const calls = mockApi((_method, path) => {
       if (path === '/auth/me') return admin
       if (path === '/admin/bulk/b1') return current
       if (path === '/admin/bulk/b1/items') return { items: [], next: null }
