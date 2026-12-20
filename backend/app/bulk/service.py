@@ -20,6 +20,7 @@ from app import content_policy as cp
 from app import library as lib
 from app import models_catalog as mc
 from app import prompt_enhance, prompt_lists, uploads
+from app.bulk import people as bulk_people
 from app.config import get_settings
 from app.limits import PROMPT_MAX
 from app.models import BulkBatch, BulkItem, Generation, Job, MediaItem, Workspace, new_id, utcnow
@@ -79,6 +80,11 @@ def clean_options(action: str, raw: dict, *, admin_text_check=True) -> dict:
         opts["magic_prompt"] = raw.get("magic_prompt") if raw.get("magic_prompt") in ("off", "auto", "on") else "off"
         opts["negative"] = " ".join(str(raw.get("negative") or "").split())[:PROMPT_MAX]
         aspect = raw.get("aspect") or ""
+        try:
+            if people := bulk_people.clean(raw.get("people")):
+                opts["people"] = people
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
         if aspect and aspect not in lib.ASPECTS:
             raise HTTPException(422, f"Unknown shape '{aspect}'")
         opts["aspect"] = aspect
@@ -89,6 +95,9 @@ def clean_options(action: str, raw: dict, *, admin_text_check=True) -> dict:
             opts["seed"] = int(raw["seed"]) % 2**31
         if text and admin_text_check:
             screen(text)
+        for k in ("outfit", "extra", "background_text"):
+            if admin_text_check and (opts.get("people") or {}).get(k):
+                screen(opts["people"][k])
     elif action == "remove":
         # the words may come later, as an instruction may: start() asks for them
         opts["words"] = " ".join(str(raw.get("words") or "").split())[:PROMPT_MAX]
@@ -123,10 +132,8 @@ def instruction_for(batch: BulkBatch, item: BulkItem, db: Session | None = None)
     if parsed is None:
         return " ".join(text.split())
     # this picture's place in the batch picks its scene / pose, so the batch walks through the lists
-    at = db.scalar(select(func.count()).select_from(BulkItem).where(
-        BulkItem.batch_id == batch.id,
-        (BulkItem.created_at < item.created_at) | ((BulkItem.created_at == item.created_at) & (BulkItem.id < item.id))))
-    return prompt_lists.pick_one(parsed, at or 0)
+    # (seq counts from 1)
+    return prompt_lists.pick_one(parsed, max(0, (item.seq or 1) - 1))
 
 
 def keywords_for(batch: BulkBatch, item: BulkItem) -> str:
@@ -252,6 +259,10 @@ def apply_prompts(db: Session, batch: BulkBatch, data: bytes) -> dict:
 def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation) -> Job:
     opts = batch.options or {}
     text = instruction_for(batch, item, db)
+    people = opts.get("people")
+    if people and not item.instruction:
+        # the job looks at the picture first and writes the real instruction (app.bulk.people)
+        text = "Waiting for the people check"
     if not text:
         raise ValueError("No instruction for this picture")
     model, chosen = mc.choose(opts.get("model") or None, "edit", text, refs=1)
@@ -267,6 +278,10 @@ def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation)
               "user_prompt": text, "bulk": {"batch_id": batch.id, "item_id": item.id}, **chosen}
     if opts.get("negative"):
         params["negative"] = opts["negative"]
+    if people and not item.instruction:
+        params["bulk_people"] = {**people, "status": "pending"}
+        # the written instruction is already plain; nothing for the prompt writer to do
+        params["magic_prompt"] = prompt_enhance.marker("off", False, "edit")
     out = MediaItem(id=new_id(), workspace_id=batch.workspace_id, kind="image", origin="generated",
                     title=PurePosixPath(item.filename).stem[:300], tags=[], width=w, height=h)
     db.add(out)
@@ -434,7 +449,8 @@ def live_run(db: Session, batch: BulkBatch) -> Job | None:
 def start(db: Session, batch: BulkBatch) -> Job:
     if not db.scalar(select(func.count()).select_from(BulkItem).where(BulkItem.batch_id == batch.id)):
         raise HTTPException(422, "Upload some pictures first")
-    if batch.action == "edit" and not (batch.options or {}).get("instruction") and not db.scalar(
+    if batch.action == "edit" and not (batch.options or {}).get("instruction") \
+            and not (batch.options or {}).get("people") and not db.scalar(
             select(func.count()).select_from(BulkItem).where(BulkItem.batch_id == batch.id,
                                                             BulkItem.instruction.is_not(None))):
         raise HTTPException(422, "Write the instruction first")

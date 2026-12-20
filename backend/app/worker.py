@@ -358,6 +358,12 @@ def handle_generate(ctx: JobContext) -> dict:
         gen.params = {k: v for k, v in gen.params.items() if k != "compile_first"}
         db.commit()
 
+    if ((gen.params or {}).get("bulk_people") or {}).get("status") == "pending":
+        # a bulk edit with a people rule: look at the picture, then write its own plain instruction
+        from app.bulk import people as bulk_people
+
+        bulk_people.run_in_job(ctx, gen)
+
     if ((gen.params or {}).get("magic_prompt") or {}).get("status") == "pending":
         from app.prompt_enhance import run_in_job
 

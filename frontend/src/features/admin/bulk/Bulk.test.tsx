@@ -151,4 +151,26 @@ describe('Admin: Bulk', () => {
     await screen.findByText(/4,200 done/)
     expect(calls.some((c) => c.method === 'POST' && c.path === '/admin/bulk/b1/items/i9/keep')).toBe(true)
   })
+
+  it('turns on the people check, which stands in for the instruction', async () => {
+    const current = batch()
+    const calls = mockApi((method, path) => {
+      if (path === '/auth/me') return admin
+      if (path === '/admin/bulk/b1') return current
+      if (path === '/admin/bulk/b1/items') return { items: [], next: null }
+      if (path === '/admin/bulk/b1/exports') return { exports: [] }
+    })
+    renderAt('/admin/bulk/b1', [{ path: '/admin/bulk/:id', element: <BulkBatchPage /> }], (qc) => qc.setQueryData(['me'], admin))
+    const user = userEvent.setup()
+    await user.click(await screen.findByLabelText("Who's in the picture"))
+    expect(screen.queryByLabelText('Instruction for every picture')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('When there are several'), 'left')
+    await user.type(screen.getByLabelText('New outfit'), 'a white kurta')
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({
+        options: { people: { on: true, keep: 'woman', which: 'left', background: 'white', outfit: 'a white kurta' } },
+      }),
+    )
+  })
 })

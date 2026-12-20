@@ -19,6 +19,18 @@ export interface BulkOptions {
   keywords?: string
   // edit and remove: one yes/no question the vision model asks of every finished picture; null switches it off
   check?: { question: string; fail_on: 'yes' | 'no' } | null
+  // edit: look at each picture first and write its own instruction (who to keep, background, new outfit)
+  people?: PeopleRule | null
+}
+
+export interface PeopleRule {
+  on: boolean
+  keep: 'woman' | 'man' | 'largest'
+  which: 'front' | 'left' | 'right'
+  background: 'white' | 'grey' | 'keep'
+  background_text?: string
+  outfit?: string
+  extra?: string
 }
 
 export interface BulkBatch {
