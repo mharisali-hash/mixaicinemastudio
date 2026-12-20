@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import content_policy as cp
 from app import library as lib
 from app import models_catalog as mc
-from app import prompt_enhance, uploads
+from app import prompt_enhance, prompt_lists, uploads
 from app.config import get_settings
 from app.limits import PROMPT_MAX
 from app.models import BulkBatch, BulkItem, Generation, Job, MediaItem, Workspace, new_id, utcnow
@@ -72,7 +72,9 @@ def counts(db: Session, batch_id: str) -> dict[str, int]:
 def clean_options(action: str, raw: dict, *, admin_text_check=True) -> dict:
     opts: dict = {}
     if action == "edit":
-        text = " ".join(str(raw.get("instruction") or "").split())[:PROMPT_MAX]
+        # line breaks stay: an instruction "as it is" may hold lists to take one item from per picture
+        text = "\n".join(" ".join(ln.split()) for ln in str(raw.get("instruction") or "").splitlines()
+                          if ln.strip())[:PROMPT_MAX]
         opts["instruction"] = text
         opts["magic_prompt"] = raw.get("magic_prompt") if raw.get("magic_prompt") in ("off", "auto", "on") else "off"
         opts["negative"] = " ".join(str(raw.get("negative") or "").split())[:PROMPT_MAX]
@@ -112,8 +114,19 @@ def screen(text: str) -> None:
         raise HTTPException(422, cp.RELIGIOUS_MSG)
 
 
-def instruction_for(batch: BulkBatch, item: BulkItem) -> str:
-    return (item.instruction or (batch.options or {}).get("instruction") or "").strip()
+def instruction_for(batch: BulkBatch, item: BulkItem, db: Session | None = None) -> str:
+    if item.instruction:
+        return item.instruction.strip()
+    opts = batch.options or {}
+    text = (opts.get("instruction") or "").strip()
+    parsed = prompt_lists.parse(text) if db is not None and opts.get("magic_prompt", "off") == "off" else None
+    if parsed is None:
+        return " ".join(text.split())
+    # this picture's place in the batch picks its scene / pose, so the batch walks through the lists
+    at = db.scalar(select(func.count()).select_from(BulkItem).where(
+        BulkItem.batch_id == batch.id,
+        (BulkItem.created_at < item.created_at) | ((BulkItem.created_at == item.created_at) & (BulkItem.id < item.id))))
+    return prompt_lists.pick_one(parsed, at or 0)
 
 
 def keywords_for(batch: BulkBatch, item: BulkItem) -> str:
@@ -238,7 +251,7 @@ def apply_prompts(db: Session, batch: BulkBatch, data: bytes) -> dict:
 
 def _edit_job(db: Session, batch: BulkBatch, item: BulkItem, source: Generation) -> Job:
     opts = batch.options or {}
-    text = instruction_for(batch, item)
+    text = instruction_for(batch, item, db)
     if not text:
         raise ValueError("No instruction for this picture")
     model, chosen = mc.choose(opts.get("model") or None, "edit", text, refs=1)

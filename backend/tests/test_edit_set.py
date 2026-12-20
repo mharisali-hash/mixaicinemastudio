@@ -282,3 +282,16 @@ def test_an_edit_carries_its_avoid_list(client):
         g = db.get(Generation, db.get(MediaItem, r.json()["items"][0]["id"]).generation_id)
         assert g.params["negative"] == "watermark, blur"
         assert g.params["magic_prompt"] == {"mode": "off", "status": "off"}  # a missing choice is still off
+
+
+def test_a_prompt_with_lists_gives_each_picture_one_item(client, fast_driver, writer):
+    asked = writer(["no"])
+    text = "A red bicycle, studio photo.\nScenes:\n- by a brick wall\n- in a tulip field\n- on a beach"
+    r = client.post("/api/images/generate", json={"prompt": text, "set_size": 3, "magic_prompt": "off"})
+    assert r.status_code == 202, r.text
+    _drain(fast_driver)
+    parent, gens, _ = _set_rows(r.json()["jobs"][0]["id"])
+    assert asked == [] and parent.result["written_by"] == "yours"
+    assert parent.result["lines"] == ["A red bicycle, studio photo. By a brick wall",
+                                      "A red bicycle, studio photo. In a tulip field",
+                                      "A red bicycle, studio photo. On a beach"]

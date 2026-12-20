@@ -485,3 +485,16 @@ def test_export_is_one_zip_unless_split(client, fast_driver, monkeypatch):
     assert len(split["parts"]) == 3 and split["options"]["split"] is True
     r = client.get(whole["parts"][0]["url"])
     assert r.status_code == 200 and "shoes.zip" in r.headers["content-disposition"]
+
+
+def test_an_instruction_with_lists_walks_through_them(client, fast_driver):
+    bid = make_batch(client, instruction="Put the shoe on a table.\nBackgrounds:\n- marble\n- oak\n- linen",
+                     magic_prompt="off")
+    fill(client, bid, 4)
+    client.post(f"/api/admin/bulk/{bid}/run")
+    drain(fast_driver)
+    with SessionLocal() as db:
+        from app.models import Generation
+        got = [db.get(Generation, i.result_gen_id).params["instruction"] for i in items(bid)]
+    assert sorted(got) == sorted(["Put the shoe on a table. Marble", "Put the shoe on a table. Oak",
+                                  "Put the shoe on a table. Linen", "Put the shoe on a table. Marble"])

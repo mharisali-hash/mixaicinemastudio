@@ -19,7 +19,7 @@ export function SetSizePicker({ value, onChange, of = 'instruction', asWritten =
       </div>
       <p id={`${id}-help`} className="text-small text-studio-muted">
         {asWritten
-          ? `Your ${of} exactly as written, a new seed for each picture, all in a new folder. For different prompts, put one on each line.`
+          ? `Your ${of} exactly as written, a new seed for each picture, all in a new folder. For different prompts, put one on each line, or add lists (a “Scenes:” heading, then one “- ” line each): every picture takes one item from each list.`
           : `Each one a different version of your ${of}, all in a new folder.`}
       </p>
       {on && (

@@ -45,7 +45,8 @@ def _caption(instruction: str, keywords: str) -> str:
 
 def _row(batch: BulkBatch, item: BulkItem, g: Generation, arc: str) -> dict:
     p = g.params or {}
-    instr = bs.instruction_for(batch, item)
+    # the words this picture was made with (one item of each list when the instruction had lists)
+    instr = p.get("instruction") or bs.instruction_for(batch, item)
     kw = bs.keywords_for(batch, item)
     size = p.get("size") or [p.get("width"), p.get("height")]
     return {"file": arc, "original_filename": item.filename, "action": batch.action, "instruction": instr,

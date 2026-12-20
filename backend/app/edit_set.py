@@ -258,6 +258,11 @@ def _clean(lines: list[str], mode: str = "edit", seen: set[str] | None = None) -
 def own_lines(text: str, n: int) -> list[str]:
     """"Use my prompt exactly": no writer. One prompt per line is taken in turn; a single prompt is used for
     every picture, and the different seeds make the variety."""
+    from app import prompt_lists
+
+    # lists of scenes / poses inside one prompt: the fixed words stay, one item of each list per picture
+    if picked := prompt_lists.expand(text, n):
+        return picked
     lines = [" ".join(x.split()) for x in (text or "").splitlines() if x.strip()]
     if len(lines) <= 1:
         return [" ".join((text or "").split())] * n
