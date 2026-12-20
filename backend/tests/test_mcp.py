@@ -21,7 +21,7 @@ READ_TOOLS = {"list_projects", "get_job", "wait_for_job", "search_library", "get
               "list_errors",
               # app.mcp_more
               "list_models", "download_zip", "list_brand_kits", "product_shoot_options", "product_shoot_products",
-              "get_dub", "get_story_files"}
+              "get_dub", "get_story_files", "list_image_tools", "list_folders", "get_podcast_video"}
 
 
 class Mcp:

@@ -596,7 +596,228 @@ def get_story_files(ctx: Context, job_id: Annotated[str, Field()]) -> dict:
                                             for n in sorted(stories.file_names(job.result))}}
 
 
+
+# ---------------------------------------------------------------- image tools and the Photo studio
+
+@tool("read", title="List picture tools")
+async def list_image_tools(ctx: Context) -> dict:
+    """Picture tools (cut-out, relight, remove, expand...) for run_image_tool, and Photo studio tools and
+    effects for restore_photo / photo_effect, with whether each can run now."""
+    from app.api import library, photo
+
+    with acting(ctx, "read") as (db, cur):
+        edit = await library.image_tools_list(cur=cur)
+        ph = await photo.tools(cur=cur)
+    keep = ("id", "label", "hint", "available", "reason", "options")
+    return {"image_tools": [{k: t[k] for k in keep if k in t} for t in edit["tools"]],
+            "photo_tools": [{k: t[k] for k in keep if k in t} for t in ph["tools"]],
+            "photo_effects": ph["effects"]}
+
+
+@tool("generate", title="Run a picture tool")
+def run_image_tool(
+    ctx: Context,
+    source_id: Annotated[str, Field(description="The picture: media_id or generation_id")],
+    tool_id: Annotated[str, Field(max_length=30, description="An id from list_image_tools (image_tools)")],
+    instruction: Annotated[str, Field(max_length=PROMPT_MAX, description="Words the tool needs, if any (what to "
+                                                                         "remove, how to relight...)")] = "",
+    options: Annotated[dict, Field(description="The tool's own options, as list_image_tools shows")] = {},  # noqa: B006
+) -> dict:
+    """One picture tool on one picture, as a new picture."""
+    from app.api import library
+    from app.schemas import ImageEditIn
+
+    with acting(ctx, "generate") as (db, cur):
+        out = library.edit_images(ImageEditIn(source_ids=[source_id], instruction=instruction, tool=tool_id,
+                                              engine="tool", tool_options=options), db=db, cur=cur)
+        return _out(db, out)
+
+
+@tool("generate", title="Restore a photo")
+async def restore_photo(
+    ctx: Context,
+    source_id: Annotated[str, Field(description="The photo: media_id or generation_id")],
+    tool_id: Annotated[str | None, Field(max_length=40, description="One Photo tool from list_image_tools; empty: "
+                                                                    "the studio looks at the photo and runs the "
+                                                                    "steps it needs (scratches, faces, colour...)")]
+    = None,
+    strength: Annotated[float, Field(ge=0.05, le=1.0)] = 1.0,
+) -> dict:
+    """Fix an old or damaged photo. Each step saves a new version of the same Library item."""
+    from fastapi.concurrency import run_in_threadpool as pool
+
+    from app.api import photo
+    from app.photo import restore as rs
+    from app.photo.schemas import RestoreIn, SmartRestoreIn, SmartStep
+
+    with acting(ctx, "generate") as (db, cur):
+        if tool_id:
+            return _job(photo.restore(source_id, RestoreIn(tool=tool_id, strength=strength), db=db, cur=cur))
+        g = photo._source(db, cur, source_id)
+        info, _, driver = await photo._info()
+        plan = await pool(rs.smart_plan, db, g, info, driver)
+        steps = [SmartStep(tool=st["tool"], variant=st.get("variant"), strength=st.get("strength", 1.0))
+                 for st in plan["steps"] if st.get("on", True)]
+        if not steps:
+            return {"steps": [], "next": "Nothing to fix: the photo looks fine"}
+        out = photo.smart_restore(source_id, SmartRestoreIn(steps=steps), db=db, cur=cur)
+        data = out if isinstance(out, dict) else out.model_dump()
+        return {"steps": [st["tool"] for st in data["steps"]], "job_id": data["first_job_id"],
+                "next": "wait_for_job with job_id; each step queues the next, get_media shows the latest version"}
+
+
+@tool("generate", title="Photo background")
+def photo_background(
+    ctx: Context,
+    source_id: Annotated[str, Field()],
+    background: Annotated[Literal["transparent", "colour", "image", "blur", "generated"], Field()] = "transparent",
+    colour: Annotated[str | None, Field(max_length=9, description="#hex, for colour")] = None,
+    image_id: Annotated[str | None, Field(description="A generation_id, for image")] = None,
+    blur: Annotated[float | None, Field(ge=2, le=60, description="Blur radius, for blur")] = None,
+) -> dict:
+    """Cut the subject out and put it on a new background (or none)."""
+    from app.api import photo
+    from app.photo.schemas import Background, BackgroundIn
+
+    from app.photo import restore as rs
+
+    with acting(ctx, "generate") as (db, cur):
+        if not rs.cutout_base(db, photo._source(db, cur, source_id))[1]:
+            raise ToolError("Cut the subject out first: restore_photo with tool_id 'cutout', wait for it, then "
+                            "call this again")
+        bg = Background(type=background, colour=colour, generation_id=image_id, radius=blur)
+        return _job(photo.background(source_id, BackgroundIn(background=bg), db=db, cur=cur))
+
+
+@tool("generate", title="Photo effect")
+def photo_effect(
+    ctx: Context,
+    source_id: Annotated[str, Field()],
+    name: Annotated[Literal["deyellow", "pop", "bw", "sepia", "warm", "cool", "soften_skin", "denoise",
+                            "auto_restore"], Field()],
+    strength: Annotated[float, Field(ge=0, le=1)] = 1.0,
+) -> dict:
+    """A quick look on a photo (black and white, warm, pop, de-yellow...), as a new version."""
+    from app.api import photo
+    from app.photo.schemas import EffectIn
+
+    with acting(ctx, "generate") as (db, cur):
+        return _job(photo.effect(source_id, EffectIn(name=name, strength=strength), db=db, cur=cur))
+
+
+# ---------------------------------------------------------------- Library folders and favourites
+
+@tool("read", title="List folders")
+def list_folders(ctx: Context, kind: Annotated[Literal["image", "video"] | None, Field()] = None) -> dict:
+    """Library folders with how many items each holds."""
+    from app.api import organise
+
+    with acting(ctx, "read") as (db, cur):
+        rows = organise.list_folders(kind=kind, db=db, cur=cur)
+        return {"folders": [_shape(db, f) for f in rows]}
+
+
+@tool("generate", title="Make a folder")
+def create_folder(
+    ctx: Context,
+    name: Annotated[str, Field(min_length=1, max_length=120)],
+    parent_id: Annotated[str | None, Field()] = None,
+) -> dict:
+    """A new Library folder; pass its id as folder_id to move_to_folder or download_zip."""
+    from app.api import organise
+    from app.schemas import FolderIn
+
+    with acting(ctx, "generate") as (db, cur):
+        return _shape(db, organise.create_folder(FolderIn(name=name, parent_id=parent_id), db=db, cur=cur))
+
+
+@tool("generate", title="Move to a folder")
+def move_to_folder(
+    ctx: Context,
+    ids: Annotated[list[str], Field(min_length=1, max_length=500, description="media_ids")],
+    folder_id: Annotated[str | None, Field(description="Empty: out of any folder")] = None,
+) -> dict:
+    """Move Library items into a folder."""
+    from app.api import organise
+
+    with acting(ctx, "generate") as (db, cur):
+        return _shape(db, organise._move(db, cur, ids, folder_id))
+
+
+@tool("generate", title="Favourite")
+def set_favourite(
+    ctx: Context,
+    id: Annotated[str, Field(description="media_id or generation_id")],
+    on: Annotated[bool, Field()] = True,
+) -> dict:
+    """Mark or unmark a Library item as a favourite."""
+    from app.api import organise
+    from app.schemas import FavouriteIn
+
+    with acting(ctx, "generate") as (db, cur):
+        return _shape(db, organise.toggle_favourite(FavouriteIn(ref=id, on=on), db=db, cur=cur))
+
+
+
+# ---------------------------------------------------------------- the podcast's AI video
+
+def _vp(out: dict, job=None) -> dict:
+    data = {"ai_video_id": out.get("id"), "episode_id": out.get("episode_id"), "title": out.get("title"),
+            "stage": out.get("stage"), "status": out.get("status"),
+            "stages": {s.get("key"): s.get("status") for s in out.get("stages") or [] if isinstance(s, dict)}}
+    if out.get("review"):
+        data["review"] = out["review"]
+    if job is not None:
+        data["job"] = _job(job)
+        data["next"] = "wait_for_job with job.job_id, then get_podcast_video"
+    return data
+
+
+@tool("generate", title="Podcast video")
+def make_podcast_video(
+    ctx: Context,
+    episode_id: Annotated[str, Field(description="A podcast episode (write_podcast_episode), mixed first")],
+    aspect: Annotated[Literal["16:9", "9:16", "1:1"] | None, Field()] = None,
+) -> dict:
+    """An AI video of the episode: the hosts on a set, cut between cameras. It runs in steps (hosts, set,
+    looks, cameras); call this again to run the next steps, then render_podcast_video."""
+    from app.api import video_podcast as vpa
+
+    with acting(ctx, "generate") as (db, cur):
+        from fastapi import Response
+
+        out = vpa.create_for_episode(episode_id, vpa.CreateIn(aspect=aspect), Response(), db=db, cur=cur)
+        job = vpa.continue_ai_video(out["id"], db=db, cur=cur)
+        return _vp(vpa.get_ai_video(out["id"], db=db, cur=cur), job)
+
+
+@tool("read", title="Podcast video status")
+def get_podcast_video(ctx: Context, ai_video_id: Annotated[str, Field()]) -> dict:
+    """Each step of a podcast video, and whether it's ready to render."""
+    from app.api import video_podcast as vpa
+
+    with acting(ctx, "read") as (db, cur):
+        return _vp(vpa._out(db, vpa._vp(db, cur, ai_video_id)))
+
+
+@tool("generate", title="Render a podcast video")
+def render_podcast_video(
+    ctx: Context,
+    ai_video_id: Annotated[str, Field()],
+    quality: Annotated[Literal["draft", "final"], Field()] = "draft",
+) -> dict:
+    """Render the planned podcast video (draft is quicker). The finished video goes to the Library."""
+    from app.api import video_podcast as vpa
+
+    with acting(ctx, "generate") as (db, cur):
+        job = vpa.render(ai_video_id, vpa.RenderIn(quality=quality), db=db, cur=cur)
+        return {**_job(job), "next": "wait_for_job with job_id"}
+
+
 TOOL_FEATURE.update({"image_to_image": "image", "image_from_map": "image", "dub_video": "dub", "get_dub": "dub",
                      "continue_dub": "dub", "export_dub": "dub", "list_remix_recipes": "audio",
                      "remix_song": "audio", "narrate_story": "stories", "make_story_video": "stories",
-                     "get_story_files": "stories"})
+                     "get_story_files": "stories", "run_image_tool": "image", "restore_photo": "image",
+                     "photo_background": "image", "photo_effect": "image",
+                     "make_podcast_video": "podcast", "get_podcast_video": "podcast",
+                     "render_podcast_video": "podcast"})

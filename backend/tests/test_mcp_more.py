@@ -11,6 +11,7 @@ from tests.test_remix import clicks, upload_audio
 from tests.test_stories import BOOK, fake_runner, run_all
 from tests.test_storyboard import _run_all
 from tests.test_transcribe import talking_clip
+from tests.test_video_podcast import _episode, fake_looks  # noqa: F401  (fixture)
 
 
 def _m(client, anon):
@@ -131,3 +132,48 @@ def test_story_book_by_mcp_with_signed_files(client, anon, monkeypatch):
     r = anon.get(files["full.mp3"].removeprefix("http://testserver"))
     assert r.status_code == 200 and len(r.content) > 1000
     assert anon.get(files["full.mp3"].removeprefix("http://testserver") + "x").status_code == 404
+
+
+# ---------------------------------------------------------------- picture tools, photos, folders
+
+def test_tools_photo_and_folders(client, anon, fast_driver):
+    m = _m(client, anon)
+    tools = m.call_json("list_image_tools")
+    assert tools["image_tools"] and tools["photo_tools"] and "bw" in {e["id"] for e in tools["photo_effects"]}
+    up = _upload(m)
+    out = m.call_json("photo_effect", source_id=up["media_id"], name="bw")
+    assert out["job_id"]
+    early = m.call("photo_background", source_id=up["media_id"], background="colour", colour="#ffffff")
+    assert early["isError"] and "cutout" in early["content"][0]["text"]
+    assert m.call_json("restore_photo", source_id=up["media_id"], tool_id="cutout")["job_id"]
+    _drain(fast_driver)
+    out = m.call_json("photo_background", source_id=up["media_id"], background="colour", colour="#ffffff")
+    assert out["job_id"]
+    first = next(t["id"] for t in tools["image_tools"] if t.get("available", True))
+    res = m.call("run_image_tool", source_id=up["media_id"], tool_id=first)
+    assert not res["isError"] or "can't" in res["content"][0]["text"], res
+    smart = m.call_json("restore_photo", source_id=up["media_id"])
+    assert "next" in smart
+
+    f = m.call_json("create_folder", name="Shoes")
+    moved = m.call_json("move_to_folder", ids=[up["media_id"]], folder_id=f["id"])
+    assert moved["done"] == [up["media_id"]]
+    assert any(x["id"] == f["id"] and x["item_count"] == 1 for x in m.call_json("list_folders")["folders"])
+    assert m.call_json("set_favourite", id=up["media_id"])["favourite"] is True
+    _drain(fast_driver)
+
+
+def test_podcast_video_steps_then_render(client, anon, fast_driver, fake_looks):  # noqa: F811
+    m = _m(client, anon)
+    ep = _episode(client, fast_driver)
+    vp = m.call_json("make_podcast_video", episode_id=ep["id"], aspect="16:9")
+    assert vp["ai_video_id"] and vp["job"]["job_id"]
+    for _ in range(4):
+        _run_all(fast_driver)
+        vp = m.call_json("get_podcast_video", ai_video_id=vp["ai_video_id"])
+        if vp["stage"] == "render":
+            break
+        vp = m.call_json("make_podcast_video", episode_id=ep["id"])
+    assert vp["stage"] == "render" and vp["status"] == "idle"
+    out = m.call_json("render_podcast_video", ai_video_id=vp["ai_video_id"])
+    assert out["job_id"] and out["type"] == "video_podcast"
