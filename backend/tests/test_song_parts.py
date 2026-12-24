@@ -73,3 +73,51 @@ def test_lead_group_needs_the_voice_when_its_a_library_voice(client, sing_on):
     r = client.post("/api/audio/generate", json={"kind": "song", "prompt": "nasheed", "lyrics": LYRICS,
                                                  "vocal": "lead_group", "lead_voice": "voice", "duration_s": 12})
     assert r.status_code == 422 and "Pick the voice" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("group, lead, base, shifts", [
+    ("women", None, "female", [0, 0, 0]), ("men", "female", "female", [-12, -12, -12]),
+    ("mixed", "male", "male", [12, 0, 12]), ("men", None, "male", [0, 0, 0])])
+def test_an_adult_group_sings_behind_the_models_own_lead(client, sing_on, fast_driver, group, lead, base, shifts):
+    r = client.post("/api/audio/generate", json={"kind": "song", "prompt": "slow blues", "lyrics": LYRICS,
+                                                 "vocal": "lead_group", "group_voices": group, "duration_s": 12,
+                                                 **({"lead_voice": lead} if lead else {})})
+    assert r.status_code == 202, r.text
+    item = r.json()["items"][0]
+    with SessionLocal() as db:
+        p = db.get(Generation, db.get(MediaItem, item["id"]).generation_id).params
+    sing = p["sing_as"]
+    assert p["vocal"] == base and sing["lead"] is None
+    assert [t["shift"] for t in sing["targets"]] == shifts
+    assert {t["voice"]["design"]["engine"] for t in sing["targets"]} == {"voxcpm"}
+    _run_all(fast_driver)
+    with SessionLocal() as db:
+        g = db.get(Generation, db.get(MediaItem, item["id"]).generation_id)
+        assert g.status == "ready", g.params
+        assert "group" in g.params["sung_as"] and g.params["sung_parts"].get("group_s", 0) > 0
+
+
+def test_own_lead_is_silent_only_where_the_group_is_alone(tmp_path):
+    from app.audio_analysis import _decode_mono
+    from app.dub import engines
+
+    src = tmp_path / "v.wav"
+    engines._ffmpeg(["-f", "lavfi", "-i", "sine=frequency=300:duration=6", "-ac", "2", str(src)])
+    # the group sings 1-3 (lead joins at 2) and 4-5 alone; 5-6 is an ad-lib nobody wrote down
+    out = sp.own_lead(src, {"lead": [(2, 3)], "group": [(1, 3), (4, 5)]}, tmp_path / "o.wav")
+    y = np.abs(_decode_mono(out, 8000))
+    loud = [y[int(t * 8000):int((t + 0.2) * 8000)].max() > 0.02 for t in (0.4, 1.4, 2.4, 3.4, 4.4, 5.4)]
+    assert loud == [True, False, True, True, False, True]
+    assert sp.own_lead(src, {"lead": [(0, 6)], "group": [(1, 3)]}, tmp_path / "x.wav") == src
+
+
+def test_detuned_singers_keep_time(tmp_path):
+    from app import audio_analysis as aa
+    from app import song_voice
+    from app.dub import engines
+
+    src = tmp_path / "v.wav"
+    engines._ffmpeg(["-f", "lavfi", "-i", "sine=frequency=300:duration=20", str(src)])
+    graph = song_voice.mix_graph([{"cents": 10}]).split(";")[0].replace("[1:a]", "[0:a]")
+    engines._ffmpeg(["-i", str(src), "-filter_complex", graph, "-map", "[v1]", str(tmp_path / "d.wav")])
+    assert abs(aa.stream_info(tmp_path / "d.wav").duration - 20) < 0.05

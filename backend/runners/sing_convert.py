@@ -4,6 +4,7 @@ Job: {source, target, out, repo, steps}. Runs the checkout's own inference.py wi
 singing model (it downloads that checkpoint the first time) and moves its one output file to `out`.
 Seed-VC is GPL-3.0, so it stays a separate program here rather than being imported into the app.
 """
+import collections
 import glob
 import os
 import shutil
@@ -41,12 +42,21 @@ def run(job: dict) -> dict:
         ticker.start()
         try:
             # its chatter goes to our stderr, which the worker keeps for the error message
-            done = subprocess.run(cmd, cwd=repo, stdout=sys.stderr, stderr=sys.stderr, env=env)
+            tail = collections.deque(maxlen=60)
+            done = subprocess.Popen(cmd, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                    text=True, encoding="utf-8", errors="replace")
+            for line in done.stdout:
+                sys.stderr.write(line)
+                tail.append(line)
+            done.wait()
         finally:
             stop.set()
             ticker.join(timeout=2)
         made = sorted(glob.glob(os.path.join(tmp, "*.wav")), key=os.path.getmtime)
         if not made:
+            if "OutOfMemoryError" in "".join(tail):
+                # named, so app.venv_runner makes room on the card and tries once more (a song died of it 21 Dec)
+                raise RuntimeError("CUDA out of memory in Seed-VC")
             raise RuntimeError(f"Seed-VC wrote no audio (exit code {done.returncode})")
         import soundfile as sf
 

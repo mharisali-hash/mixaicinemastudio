@@ -1212,9 +1212,13 @@ class AudioGenerateIn(BaseModel):
     sing_voice_id: str | None = Field(None, max_length=80,
                                       description="vocal=voice (or lead_voice=voice): the Library voice "
                                                   "(or gallery:<id>) to sing in")
-    # vocal=lead_group: one child leads, a group of children sings with them or answers. The lyrics say who sings
+    # vocal=lead_group: one singer leads, a group sings with them or answers. The lyrics say who sings
     # what: [verse: lead], [chorus: group], [chorus: all], and (words in brackets) for the group's answers
-    lead_voice: Literal["boy", "girl", "voice"] = "girl"
+    lead_voice: Literal["boy", "girl", "voice", "female", "male"] | None = Field(
+        None, description="vocal=lead_group: who leads. female / male keep the song model's own singer. Left out: a "
+                          "girl with children, a man with men, otherwise a woman")
+    group_voices: Literal["children", "women", "men", "mixed"] = Field(
+        "children", description="vocal=lead_group: who the group is")
     group_size: Literal[3, 5] = 3
     bpm: int | None = Field(None, ge=40, le=220)
     category: Literal["music", "instrument", "loop", "sfx", "oneshot"] | None = None

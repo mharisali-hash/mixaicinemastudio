@@ -1545,7 +1545,8 @@ export interface AudioGenerateRequest {
   // vocal 'voice': the Library voice (or gallery:<id>) that sings it
   sing_voice_id?: string
   // vocal 'lead_group': who leads, and how many children sing with them
-  lead_voice?: 'boy' | 'girl' | 'voice'
+  lead_voice?: 'boy' | 'girl' | 'voice' | 'female' | 'male'
+  group_voices?: 'children' | 'women' | 'men' | 'mixed'
   group_size?: 3 | 5
   bpm?: number
   category?: AudioCategory

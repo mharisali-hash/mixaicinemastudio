@@ -4,7 +4,7 @@ import { ChipGroup } from '@/components/studio/chip'
 import { DurationFields } from '@/components/studio/duration-picker'
 import { DockChip } from '@/components/generate/DockChip'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { audioDurationPresets, KIND_NOUN, LEAD_VOICES, type LeadVoice, MAX_TAKES, maxAudioDuration, MUSIC_CATEGORIES, MUSIC_LEVELS, type MusicLevel, ONE_RUN_MUSIC, SMALL_MUSIC_MAX, SONG_LANGUAGES, SUNG_AS, vocalLabel, VOCALS } from '@/lib/audio'
+import { audioDurationPresets, GROUP_VOICES, type GroupVoices, KIND_NOUN, MAX_TAKES, maxAudioDuration, MUSIC_CATEGORIES, MUSIC_LEVELS, type MusicLevel, ONE_RUN_MUSIC, SMALL_MUSIC_MAX, SONG_LANGUAGES, SONG_LEADS, type SongLead, SUNG_AS, vocalLabel, VOCALS } from '@/lib/audio'
 import { useVoiceChoices } from '@/hooks/useGallery'
 import { useSongVoices } from '@/hooks/useStems'
 import { formatDuration } from '@/lib/duration'
@@ -64,6 +64,8 @@ export function VocalChip({
   onVoice,
   lead = 'girl',
   onLead,
+  groupVoices = 'children',
+  onGroupVoices,
   groupSize = 3,
   onGroupSize,
 }: {
@@ -71,8 +73,10 @@ export function VocalChip({
   onChange: (v: AudioVocal | null) => void
   voiceId: string | null
   onVoice: (id: string | null) => void
-  lead?: LeadVoice
-  onLead?: (v: LeadVoice) => void
+  lead?: SongLead
+  onLead?: (v: SongLead) => void
+  groupVoices?: GroupVoices
+  onGroupVoices?: (v: GroupVoices) => void
   groupSize?: 3 | 5
   onGroupSize?: (n: 3 | 5) => void
 }) {
@@ -89,12 +93,13 @@ export function VocalChip({
       )}
       {sung && value === 'lead_group' && (
         <>
-          <ChipGroup label="Lead" options={LEAD_VOICES} value={lead} onChange={(v) => v && onLead?.(v)} allowEmpty={false} />
+          <ChipGroup label="Group" options={GROUP_VOICES} value={groupVoices} onChange={(v) => v && onGroupVoices?.(v)} allowEmpty={false} />
+          <ChipGroup label="Lead" options={SONG_LEADS} value={lead} onChange={(v) => v && onLead?.(v)} allowEmpty={false} />
           <ChipGroup
-            label="Group"
+            label="Group size"
             options={[
-              { value: '3', label: '3 children' },
-              { value: '5', label: '5 children' },
+              { value: '3', label: '3 singers' },
+              { value: '5', label: '5 singers' },
             ]}
             value={String(groupSize) as '3' | '5'}
             onChange={(v) => v && onGroupSize?.(Number(v) as 3 | 5)}
@@ -128,7 +133,7 @@ export function VocalChip({
       )}
       <p className="text-small text-studio-muted">
         None makes it instrumental, and the lyrics are set aside. Any lets the model choose.
-        {sung ? ' A child, a choir or your own voice takes a few minutes more: the song is sung first, then changed into that voice.' : ''}
+        {sung ? ' A child, a choir, a group or your own voice takes a few minutes more: the song is sung first, then changed into that voice.' : ''}
       </p>
     </DockChip>
   )

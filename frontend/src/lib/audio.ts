@@ -33,13 +33,23 @@ export const SUNG_AS: { value: AudioVocal; label: string }[] = [
   { value: 'girl', label: 'Girl (child)' },
   { value: 'choir', label: "Children's choir" },
   { value: 'voice', label: 'A voice of mine' },
-  { value: 'lead_group', label: "Lead child + children's group" },
+  { value: 'lead_group', label: 'Lead + group' },
 ]
 export type LeadVoice = 'boy' | 'girl' | 'voice'
 export const LEAD_VOICES: { value: LeadVoice; label: string }[] = [
   { value: 'girl', label: 'Girl' },
   { value: 'boy', label: 'Boy' },
   { value: 'voice', label: 'A voice of mine' },
+]
+// songs only: female / male are the song model's own singer
+export type SongLead = LeadVoice | 'female' | 'male'
+export const SONG_LEADS: { value: SongLead; label: string }[] = [{ value: 'female', label: 'Woman' }, { value: 'male', label: 'Man' }, ...LEAD_VOICES]
+export type GroupVoices = 'children' | 'women' | 'men' | 'mixed'
+export const GROUP_VOICES: { value: GroupVoices; label: string }[] = [
+  { value: 'children', label: 'Children' },
+  { value: 'women', label: 'Women' },
+  { value: 'men', label: 'Men' },
+  { value: 'mixed', label: 'Women and men' },
 ]
 // who sings each part, written into the lyrics (app.song_parts on the server)
 export const PART_TAGS = ['[verse: lead]', '[chorus: group]', '[chorus: all]'] as const
@@ -160,7 +170,8 @@ export interface AudioForm {
   // vocal 'voice' only
   singVoiceId: string | null
   // vocal 'lead_group' only
-  leadVoice: LeadVoice
+  leadVoice: SongLead
+  groupVoices: GroupVoices
   groupSize: 3 | 5
   language: string
   timbreId: string | null
@@ -192,6 +203,7 @@ const BASE: Omit<AudioForm, 'kind' | 'durationS'> = {
   vocal: null,
   singVoiceId: null,
   leadVoice: 'girl',
+  groupVoices: 'children',
   groupSize: 3,
   language: 'en',
   timbreId: null,
@@ -253,6 +265,7 @@ export function audioPayload(f: AudioForm, m: ModelInfo): AudioGenerateRequest {
     if (f.vocal === 'voice' && f.singVoiceId) body.sing_voice_id = f.singVoiceId
     if (f.vocal === 'lead_group') {
       body.lead_voice = f.leadVoice
+      body.group_voices = f.groupVoices
       body.group_size = f.groupSize
       if (f.leadVoice === 'voice' && f.singVoiceId) body.sing_voice_id = f.singVoiceId
     }

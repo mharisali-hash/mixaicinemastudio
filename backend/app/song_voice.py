@@ -5,7 +5,8 @@ vocal first. Then the vocals are split off (the Dub separation model), sung agai
 Seed-VC (singing voice conversion, its own venv) and laid back over the instrumental.
 
 The child voices are designed voices, never a recording of a real child. A choir is three of them a few
-milliseconds apart, spread across the stereo field.
+milliseconds apart, spread across the stereo field. An adult group (BlogCreatorPro, 25 Dec) works the same way, with
+designed women and men, and can sing behind the song model's own lead.
 """
 import hashlib
 import json
@@ -40,6 +41,31 @@ CHILD = {
 CHOIR = (("boy", 0.0, -0.45), ("girl", 0.022, 0.45), ("girl2", 0.037, 0.0))
 CHOIR5 = CHOIR + (("boy2", 0.015, -0.8), ("girl3", 0.03, 0.8))
 
+# adults are designed by VoxCPM2 (Apache-2.0) and not the default engine, whose weights are non-commercial
+ADULT_ENGINE = "voxcpm"
+ADULT = {
+    "woman1": ("A woman in her thirties with a warm, rich and soulful alto voice", 3119),
+    "woman2": ("A woman in her twenties with a bright, clear and strong soprano voice", 6482),
+    "woman3": ("A woman in her fifties with a deep, husky and mature voice", 1874),
+    "woman4": ("A woman in her forties with a smooth, round and gentle voice", 8056),
+    "woman5": ("A young adult woman with a light, airy and tender voice", 5237),
+    "man1": ("A man in his forties with a deep, warm and resonant baritone voice", 2743),
+    "man2": ("A man in his twenties with a clear, bright tenor voice", 7615),
+    "man3": ("A man in his fifties with a rough, gravelly and soulful voice", 4390),
+    "man4": ("A man in his thirties with a smooth, mellow voice", 9128),
+    "man5": ("An older man with a very deep, steady bass voice", 1562),
+}
+ADULTS = {
+    "women": ("woman1", "woman2", "woman3", "woman4", "woman5"),
+    "men": ("man1", "man2", "man3", "man4", "man5"),
+    "mixed": ("woman1", "man1", "woman2", "man2", "woman3"),
+}
+GROUP_NAMES = {"children": "a children's group", "women": "a group of women", "men": "a group of men",
+               "mixed": "a group of women and men"}
+# delay (s), stereo balance, detune (cents). They all copy one performance, so without the detune and the wider
+# gaps it sounds like one doubled voice instead of several people
+PLACES = ((0.012, -0.5, -7), (0.034, 0.5, 6), (0.052, 0.0, 10), (0.023, -0.8, 4), (0.044, 0.8, -11))
+
 # about ten seconds of plain speech: only its timbre matters, so English is fine for every song language
 REF_TEXT = ("The morning light came softly through the window, and everyone hurried out into the garden "
             "to see how many new flowers had opened overnight.")
@@ -59,8 +85,21 @@ def _choir(size: int = 3) -> list[dict]:
     return [{"voice": _designed(k), "delay": d, "pan": p} for k, d, p in (CHOIR5 if size >= 5 else CHOIR)]
 
 
+def _adults(kind: str, size: int, base: str) -> list[dict]:
+    """The group copies the lead's melody, so whoever has the other kind of voice sings it an octave away."""
+    out = []
+    for key, (delay, pan, cents) in zip(ADULTS[kind][:5 if size >= 5 else 3], PLACES):
+        description, seed = ADULT[key]
+        man = key.startswith("man")
+        shift = 0 if man == (base == "male") else (-12 if man else 12)
+        out.append({"voice": {"kind": "design", "name": key, "design": {"description": description, "seed": seed,
+                                                                        "engine": ADULT_ENGINE}},
+                    "delay": delay, "pan": pan, "cents": cents, "shift": shift})
+    return out
+
+
 def plan(db: Session, workspace_id: str, vocal: str, voice_id: str | None, lyrics: str,
-         lead: str | None = None, group_size: int = 3) -> dict:
+         lead: str | None = None, group_size: int = 3, group_voices: str = "children") -> dict:
     """Checked at queue time; the result rides in the song's params as `sing_as`."""
     if not enabled():
         raise HTTPException(422, "Singing in another voice isn't set up on this server yet")
@@ -69,13 +108,19 @@ def plan(db: Session, workspace_id: str, vocal: str, voice_id: str | None, lyric
     if vocal == "lead_group":
         from app import song_parts
 
-        one = plan(db, workspace_id, lead or "girl", voice_id, lyrics)
+        lead = lead or {"children": "girl", "men": "male"}.get(group_voices, "female")
+        if lead in ("female", "male"):
+            # the song model's own singer, left as it is
+            one = {"base": lead, "name": "a woman" if lead == "female" else "a man", "targets": [None]}
+        else:
+            one = targets_for(db, workspace_id, lead, voice_id)
         clean, lines = song_parts.parse(lyrics)
         if not lines:
             raise HTTPException(422, "Add lyrics: a voice needs words to sing")
-        return {"vocal": vocal, "base": one["base"], "name": f"{one['name']} with a children's group",
-                "lead": one["targets"][0], "lead_name": one["name"], "targets": _choir(group_size),
-                "group_size": 5 if group_size >= 5 else 3, "lines": lines, "lyrics": clean}
+        group = _choir(group_size) if group_voices == "children" else _adults(group_voices, group_size, one["base"])
+        return {"vocal": vocal, "base": one["base"], "name": f"{one['name']} with {GROUP_NAMES[group_voices]}",
+                "lead": one["targets"][0], "lead_name": one["name"], "targets": group,
+                "group_voices": group_voices, "group_size": 5 if group_size >= 5 else 3, "lines": lines, "lyrics": clean}
     return targets_for(db, workspace_id, vocal, voice_id)
 
 
@@ -127,10 +172,10 @@ def reference(spec: dict, driver, progress) -> Path:
     return cache
 
 
-def convert(src: Path, ref: Path, out: Path, progress, lane: str | None = None, run=None) -> Path:
+def convert(src: Path, ref: Path, out: Path, progress, lane: str | None = None, run=None, shift: int = 0) -> Path:
     s = get_settings()
     job = {"source": str(src), "target": str(ref), "out": str(out), "repo": s.song_voice_repo,
-           "steps": s.song_voice_steps}
+           "steps": s.song_voice_steps, "shift": shift}
     # a 4-minute song at 30 steps can pass the runners' usual 15 minutes
     (run or venv_runner.run)(RUNNER, s.song_voice_venv, job, lane=lane, need_gb=s.song_voice_vram_gb,
                              progress=progress, timeout=max(s.audio_runner_timeout_s, 3600.0))
@@ -155,6 +200,9 @@ def mix_graph(targets: list[dict]) -> str:
         level = t.get("level", shared)
         ms = int(round(float(t.get("delay") or 0) * 1000))
         chain = "aresample=48000,aformat=channel_layouts=stereo"
+        if t.get("cents"):
+            rate = round(48000 * 2 ** (t["cents"] / 1200))
+            chain += f",asetrate={rate},aresample=48000,atempo={48000 / rate:.6f}"
         if ms:
             chain += f",adelay={ms}|{ms}"
         if t.get("pan"):
@@ -182,7 +230,7 @@ def _sing(driver, src: Path, t: dict, out: Path, name: str, tick, lane) -> Path:
     if fn is not None:
         fn(src, ref, out, tick)
     else:
-        convert(src, ref, out, tick, lane=lane)
+        convert(src, ref, out, tick, lane=lane, shift=t.get("shift") or 0)
     return out
 
 
@@ -204,22 +252,31 @@ def _time_lines(ctx, driver, vocals: Path, lines: list[dict], language: str | No
 
 
 def _apply_parts(ctx, gen, path: Path, driver, sing: dict, work: Path, vocals: Path, inst: Path) -> str:
-    """Lead child + group of children: the vocals cut into a lead track and a group track, each sung in its
-    own voice, then mixed with the group a little under the lead. Falls back to the whole song as a choir."""
+    """Lead + group: the vocals cut into a lead track and a group track, each sung in its own voice, then mixed
+    with the group a little under the lead. A lead of None keeps the singer the song came with. When the parts
+    can't be told apart, children sing the whole song as a choir and any other song stays as the model sang it."""
     from app import audio_analysis as aa
     from app import song_parts
 
     lane = getattr(driver, "lane", None)
     lead_name = sing.get("lead_name") or "the lead"
+    kind = sing.get("group_voices") or "children"
+    singers = "the children" if kind == "children" else GROUP_NAMES[kind]
     try:
         lines = _time_lines(ctx, driver, vocals, sing.get("lines") or [], (gen.params or {}).get("language"))
         mono = aa._decode_mono(vocals, song_parts.RATE)
         got = song_parts.split(mono, lines, aa.stream_info(vocals).duration, work / "lead.wav", work / "group.wav")
     except Exception as e:  # noqa: BLE001 - a song beats no song
-        log.warning("couldn't split %s into lead and group, singing it as a choir: %s", gen.id, e)
+        log.warning("couldn't split %s into lead and group: %s", gen.id, e)
         got = None
+    if got is None and kind != "children":
+        gen.params = {**(gen.params or {}), "sung_parts": {"fallback": "as sung"}}
+        return f"{lead_name} (the group's parts couldn't be told apart)"
     sung = []
-    if got and got["lead_s"] > 0.5:
+    if got and sing.get("lead") is None:
+        # everything but the group's own lines, so the ad-libs between the lyrics stay in
+        sung.append((song_parts.own_lead(vocals, got, work / "lead_own.wav"), {"level": 1.0}))
+    elif got and got["lead_s"] > 0.5:
         ctx.progress(0.86, f"Singing the lead as {lead_name}")
         out = _sing(driver, work / "lead.wav", sing["lead"], work / "lead_sung.wav", lead_name,
                     lambda f, m: ctx.progress(0.86 + 0.04 * f, f"Singing the lead as {lead_name}"), lane)
@@ -230,8 +287,8 @@ def _apply_parts(ctx, gen, path: Path, driver, sing: dict, work: Path, vocals: P
         level = round((GROUP_LEVEL if sung else 1.6) / len(targets), 3)
         for n, t in enumerate(targets):
             at = 0.9 + 0.07 * n / len(targets)
-            out = _sing(driver, group_src, t, work / f"group_{n}.wav", "the children",
-                        lambda f, m, at=at: ctx.progress(at, "Singing the group as the children"), lane)
+            out = _sing(driver, group_src, t, work / f"group_{n}.wav", singers,
+                        lambda f, m, at=at: ctx.progress(at, f"Singing the group as {singers}"), lane)
             sung.append((out, {**t, "level": level}))
     if not sung:
         raise RuntimeError("Nothing was sung to change; check the lyrics")

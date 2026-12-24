@@ -37,7 +37,8 @@ def test_off_until_the_engine_is_installed(client):
 
 def test_a_boy_sings_it(client, sing_on, fast_driver):
     assert client.get("/api/audio/song-voices").json() == {"available": True,
-                                                           "vocals": ["boy", "girl", "choir", "voice", "lead_group"]}
+                                                           "vocals": ["boy", "girl", "choir", "voice", "lead_group"],
+                                                           "group_voices": ["children", "women", "men", "mixed"]}
     r = _song(client, vocal="boy")
     assert r.status_code == 202, r.text
     item = r.json()["items"][0]
@@ -113,3 +114,23 @@ def test_split_writes_the_lyrics(client, tmp_path, fast_driver):
     _run_all(fast_driver)
     four = [s for s in client.get(f"/api/audio/{a['id']}/stems").json()["splits"] if s["mode"] == "four"][0]
     assert four["lyrics"] is None
+
+
+@pytest.mark.parametrize("says, error", [("torch.OutOfMemoryError: CUDA out of memory.", "CUDA out of memory"),
+                                         ("KeyError: 'f0'", "wrote no audio (exit code 1)")])
+def test_a_full_card_is_named_so_the_song_is_tried_again(tmp_path, monkeypatch, says, error):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "runners"))
+    import sing_convert
+
+    # stands in for the Seed-VC checkout: the shim is what the runner starts, and it fails the way torch does
+    fake = tmp_path / "sing_convert.py"
+    fake.write_text("", encoding="utf-8")
+    (tmp_path / "seedvc_run.py").write_text(f"import sys\nsys.exit({says!r})\n", encoding="utf-8")
+    (tmp_path / "inference.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(sing_convert, "__file__", str(fake))
+    with pytest.raises(RuntimeError) as e:
+        sing_convert.run({"source": "a.wav", "target": "b.wav", "out": str(tmp_path / "o.wav"),
+                          "repo": str(tmp_path)})
+    assert error in str(e.value)

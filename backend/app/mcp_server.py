@@ -507,11 +507,16 @@ def make_song(
                                                                                       "lyrics")] = "en",
     vocal: Annotated[Literal["male", "female", "duet", "none", "boy", "girl", "choir", "voice", "lead_group"] | None,
                      Field(description="boy / girl / choir sing as children; voice sings in sing_voice_id; "
-                                       "lead_group: a lead child and a group of children, parts marked in the "
+                                       "lead_group: a lead singer and a group (group_voices), parts marked in the "
                                        "lyrics as [verse: lead] / [chorus: group] / [chorus: all] and (answers)")
                      ] = None,
-    lead_voice: Annotated[Literal["boy", "girl", "voice"], Field(description="vocal=lead_group: who leads")] = "girl",
-    group_size: Annotated[Literal[3, 5], Field(description="vocal=lead_group: children in the group")] = 3,
+    lead_voice: Annotated[Literal["boy", "girl", "voice", "female", "male"] | None,
+                          Field(description="vocal=lead_group: who leads; female / male are the song model's own "
+                                            "singer. Left out: a girl with children, a man with men, else a "
+                                            "woman")] = None,
+    group_voices: Annotated[Literal["children", "women", "men", "mixed"],
+                            Field(description="vocal=lead_group: who the group is")] = "children",
+    group_size: Annotated[Literal[3, 5], Field(description="vocal=lead_group: singers in the group")] = 3,
     sing_voice_id: Annotated[str | None, Field(description="vocal=voice: a voice id from list_voices")] = None,
     duration_s: Annotated[float, Field(ge=10, le=380)] = 60.0,
     bpm: Annotated[int | None, Field(ge=40, le=220)] = None,
@@ -519,7 +524,8 @@ def make_song(
 ) -> dict:
     """Make a song with sung lyrics. Urdu and Arabic lyrics get their vowel marks added before singing."""
     return _audio(ctx, AudioGenerateIn(kind="song", prompt=prompt, lyrics=lyrics, language=language, vocal=vocal,
-                                       sing_voice_id=sing_voice_id, lead_voice=lead_voice, group_size=group_size,
+                                       sing_voice_id=sing_voice_id, lead_voice=lead_voice,
+                                       group_voices=group_voices, group_size=group_size,
                                        duration_s=duration_s, bpm=bpm,
                                        count=count))
 

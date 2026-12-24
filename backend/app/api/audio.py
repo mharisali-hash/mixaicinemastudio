@@ -73,7 +73,8 @@ def generate_audio(body: AudioGenerateIn, db: Session = Depends(get_db), cur: Cu
         params.update(lyrics=body.lyrics.strip(), language=body.language, vocal=body.vocal or "none", aerab=body.aerab)
         if body.vocal in song_voice.VOCALS:
             sing = song_voice.plan(db, cur.workspace_id, body.vocal, body.sing_voice_id, body.lyrics,
-                                   lead=body.lead_voice, group_size=body.group_size)
+                                   lead=body.lead_voice, group_size=body.group_size,
+                                   group_voices=body.group_voices)
             # the model sings with the nearest stock vocal; the worker changes it afterwards. Who-sings-what
             # markers ([verse: lead]) go to the model as plain [verse]
             params.update(vocal=sing["base"], sing_as=sing, **({"lyrics": sing["lyrics"]} if "lyrics" in sing else {}))
@@ -105,7 +106,8 @@ def generate_audio(body: AudioGenerateIn, db: Session = Depends(get_db), cur: Cu
 @router.get("/song-voices")
 def song_voices(cur: CurrentUser = Depends(require_editor)):
     """Whether songs can be sung by a child, a choir or a Library voice on this server."""
-    return {"available": song_voice.enabled(), "vocals": list(song_voice.VOCALS)}
+    return {"available": song_voice.enabled(), "vocals": list(song_voice.VOCALS),
+            "group_voices": list(song_voice.GROUP_NAMES)}
 
 
 @router.post("/speak", response_model=SpeakOut, status_code=202)

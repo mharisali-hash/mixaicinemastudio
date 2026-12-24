@@ -14,7 +14,7 @@ import numpy as np
 
 ROLES = ("lead", "group", "all")
 ALIASES = {"solo": "lead", "everyone": "all", "together": "all", "both": "all", "children": "group",
-           "chorus": "group", "kids": "group"}
+           "chorus": "group", "kids": "group", "choir": "group"}
 DEFAULT_ROLE = {"verse": "lead", "bridge": "lead", "pre-chorus": "lead", "hook": "all", "chorus": "all",
                 "intro": "all", "outro": "all"}
 RATE = 44100
@@ -110,6 +110,28 @@ def envelope(n: int, stretches: list[tuple[float, float]], rate: int = RATE, fad
         hi = np.clip(np.arange(n) + f - f // 2, 0, n)
         env = (c[hi] - c[lo]) / np.maximum(hi - lo, 1)
     return env.astype(np.float32)
+
+
+def own_lead(vocals: Path, parts: dict, out: Path) -> Path:
+    """The model's own singer, in stereo and untouched, silent only where the group sings alone."""
+    from app.dub import engines
+
+    alone = []
+    for a, b in parts["group"]:
+        for s, e in parts["lead"]:
+            if e <= a or s >= b:
+                continue
+            if s > a:
+                alone.append((a, s))
+            a = max(a, e)
+        if b > a:
+            alone.append((a, b))
+    alone = [(a, b) for a, b in alone if b - a > 2 * FADE_S]
+    if not alone:
+        return vocals
+    gone = "+".join(f"clip(min((t-{a:.3f})/{FADE_S},({b:.3f}-t)/{FADE_S}),0,1)" for a, b in alone)
+    engines._ffmpeg(["-i", str(vocals), "-af", f"asetnsamples=64,volume='1-min(1,{gone})':eval=frame", str(out)])
+    return out
 
 
 def split(vocals: np.ndarray, lines: list[dict], duration: float, lead_wav: Path, group_wav: Path,

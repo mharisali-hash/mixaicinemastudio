@@ -170,6 +170,14 @@ export function AudioDock({ form, setForm, modelPicked, onRun, pending, error }:
               onVoice={(id) => set('singVoiceId', id)}
               lead={form.leadVoice}
               onLead={(v) => set('leadVoice', v)}
+              groupVoices={form.groupVoices}
+              onGroupVoices={(g) => {
+                set('groupVoices', g)
+                // a child leading grown-ups, or the other way round, is rarely meant; it can still be picked after
+                const child = form.leadVoice === 'boy' || form.leadVoice === 'girl'
+                if (g === 'children' && !child && form.leadVoice !== 'voice') set('leadVoice', 'girl')
+                if (g !== 'children' && child) set('leadVoice', g === 'men' ? 'male' : 'female')
+              }}
               groupSize={form.groupSize}
               onGroupSize={(n) => set('groupSize', n)}
             />
