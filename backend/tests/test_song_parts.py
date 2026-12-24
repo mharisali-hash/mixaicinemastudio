@@ -111,6 +111,29 @@ def test_own_lead_is_silent_only_where_the_group_is_alone(tmp_path):
     assert sp.own_lead(src, {"lead": [(0, 6)], "group": [(1, 3)]}, tmp_path / "x.wav") == src
 
 
+@pytest.mark.parametrize("size", [3, 5])
+def test_an_adult_group_alone_is_nearly_as_loud_as_the_lead(tmp_path, size):
+    from app import audio_analysis as aa
+    from app import song_voice as sv
+    from app.dub import engines
+
+    def loud(sung, name):
+        # no loudnorm: this is about the balance going into it
+        graph = sv.mix_graph([t for _, t in sung]).replace("loudnorm=I=-14:TP=-1:LRA=11,", "")
+        args = [x for p in (quiet, *[p for p, _ in sung]) for x in ("-i", str(p))]
+        engines._ffmpeg([*args, "-filter_complex", graph, "-map", "[out]", str(tmp_path / name)])
+        y = aa._decode_mono(tmp_path / name, 16000)
+        return 20 * np.log10(np.sqrt((y[8000:] ** 2).mean()))
+
+    quiet, voice = tmp_path / "quiet.wav", tmp_path / "voice.wav"
+    engines._ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "6", str(quiet)])
+    engines._ffmpeg(["-f", "lavfi", "-i", "anoisesrc=d=6:c=pink:a=0.2:r=48000:seed=5", str(voice)])
+    level = sv.ADULT_LEVEL / size ** 0.5
+    group = [(voice, {**t, "level": level}) for t in sv._adults("women", size, "female")]
+    under = loud([(voice, {"level": 1.0})], "lead.wav") - loud(group, "group.wav")
+    assert -1 < under < 4
+
+
 def test_detuned_singers_keep_time(tmp_path):
     from app import audio_analysis as aa
     from app import song_voice

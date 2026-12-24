@@ -28,6 +28,9 @@ VOCALS = ("boy", "girl", "choir", "voice", "lead_group")
 LABELS = {"boy": "a boy", "girl": "a girl", "choir": "a children's choir"}
 # the group sits a little under the lead, so the lead stays clear (about -3 dB)
 GROUP_LEVEL = 0.7
+# grown-ups are detuned and further apart, so their sum grows with the root of their number and not with the number:
+# shared out like the children, the first live song had a group-only chorus 8 dB under the lead (25 Dec)
+ADULT_LEVEL = 0.85
 
 # fixed seeds, so "boy" is the same boy in every song
 CHILD = {
@@ -285,10 +288,13 @@ def _apply_parts(ctx, gen, path: Path, driver, sing: dict, work: Path, vocals: P
     if group_src is not None:
         targets = sing.get("targets") or _choir(3)
         level = round((GROUP_LEVEL if sung else 1.6) / len(targets), 3)
+        if kind != "children":
+            level = round(ADULT_LEVEL / len(targets) ** 0.5, 3)
         for n, t in enumerate(targets):
             at = 0.9 + 0.07 * n / len(targets)
             out = _sing(driver, group_src, t, work / f"group_{n}.wav", singers,
-                        lambda f, m, at=at: ctx.progress(at, f"Singing the group as {singers}"), lane)
+                        lambda f, m, at=at: ctx.progress(at, "Singing the group as the children" if kind == "children"
+                                                         else f"Adding {singers}"), lane)
             sung.append((out, {**t, "level": level}))
     if not sung:
         raise RuntimeError("Nothing was sung to change; check the lyrics")
