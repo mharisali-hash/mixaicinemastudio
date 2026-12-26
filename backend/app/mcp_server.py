@@ -483,6 +483,8 @@ def generate_video(
                      Field(description="Empty: the server's default, LTX-2.3. "
                                        "minimax_h3 is the best quality with sound, longer than 10 s in "
                                        "joined pieces, several minutes a clip; wan22_t2v is text only, 5 s, silent")] = None,
+    magic_prompt: Annotated[Literal["off", "auto", "on"] | None,
+                            Field(description="Prompt correction. off: use the words exactly as written")] = None,
     seed: Annotated[int | None, Field(ge=0, le=2**31 - 1)] = None,
     part_of: Annotated[str | None, Field(max_length=80, description=PART_OF)] = None,
 ) -> dict:
@@ -490,7 +492,8 @@ def generate_video(
     with acting(ctx, "generate") as (db, cur):
         out = videos.generate_video(VideoGenerateIn(prompt=prompt, duration_s=duration_s, aspect=aspect,
                                                     image_id=image_id, end_image_id=end_image_id, quality=quality,
-                                                    model=model, audio_id=audio_id, seed=seed, part_of=part_of), db=db, cur=cur)
+                                                    model=model, audio_id=audio_id, seed=seed, part_of=part_of,
+                                                    magic_prompt=magic_prompt), db=db, cur=cur)
         return {"items": [_item(out)], "jobs": [_job(out.job)] if out.job else [], "model": out.model_resolved}
 
 

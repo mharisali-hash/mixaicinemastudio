@@ -322,6 +322,14 @@ def test_retry_job_resumes_a_cancelled_presenter_video(client, anon, fast_driver
     assert m.call("retry_job", job_id=out["job_id"])["isError"]
 
 
+def test_a_video_prompt_can_be_used_exactly_as_written(client, anon):
+    m = Mcp(anon, _mint(client, ["read", "generate"])["token"])
+    out = m.call_json("generate_video", prompt="waves at dusk", magic_prompt="off", duration_s=60)
+    with SessionLocal() as db:
+        g = db.get(Generation, out["items"][0]["generation_id"])
+        assert g.params["magic_prompt"]["status"] == "off" and g.params["longtake"]
+
+
 def test_generate_video_can_pick_minimax_h3(client, anon):
     m = Mcp(anon, _mint(client, ["read", "generate"])["token"])
     out = m.call_json("generate_video", prompt="waves at dusk", model="minimax_h3", duration_s=5)
