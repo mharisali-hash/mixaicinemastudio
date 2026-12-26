@@ -221,13 +221,26 @@ class Run(StageRun):
         self.allowed(" ".join(ln["text"] for ln in new))
         sc.finish_marks(new, c.language, self.tick)
         story.pop("add_words", None)
+        story["talk_checked"] = True
         svc.save_story(c, story)
         svc.save_pages(c, pages)
         self.db.commit()
 
+    def needs_words(self) -> bool:
+        return (sc.wants_talk(self.st) and not (self.c.story or {}).get("talk_checked")
+                and any(p["kind"] == "page" and sc.quiet(p["panels"]) for p in self.c.pages))
+
     def stage_pages(self, _reviewed):
         if (self.c.story or {}).get("add_words"):
             self.add_words()
+        elif self.needs_words():
+            # a writer that skipped the dialogue, or a story from before pages were checked for it (26 Dec): the book
+            # gets one more go by itself, and is finished either way
+            try:
+                self.add_words()
+            except (LLMError, StageFailed) as e:
+                log.warning("comic %s keeps its quiet pages: %s", self.c.id, e)
+                self.db.rollback()
         pages = copy.deepcopy(self.c.pages)
         for i, p in enumerate(pages):
             for q in p["panels"]:

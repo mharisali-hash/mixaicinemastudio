@@ -480,6 +480,22 @@ def test_no_speech_is_added_where_the_author_decided(client, writer, over):
     assert all(x["schema"] != "PageWords" for x in writer.calls)
 
 
+def test_a_story_written_without_speech_gets_it_when_the_pages_are_made(client, writer):
+    writer.silent = writer.mute = True
+    cid = make(client, run=False)["id"]
+    while True:  # up to the pictures, as an older version left it
+        with SessionLocal() as db:
+            if (db.get(Comic, cid).pages or []) and db.query(Generation).filter(Generation.target_type == svc.PANEL).count():
+                break
+        assert process_one(driver_factory=lambda: MockDriver(step_seconds=0))
+    assert "Tea?" not in words(get(client, cid))
+    writer.mute = False
+    run_all()
+    c = get(client, cid)
+    assert c["status"] == "done" and not c["quiet"] and words(c).count("Tea?") == 9
+    assert all(ln["box"] for p in c["pages"] if p["kind"] == "page" for q in p["panels"] for ln in q["lines"])
+
+
 def test_speech_is_added_to_a_finished_book(client, writer):
     writer.silent = writer.mute = True
     c = make(client)

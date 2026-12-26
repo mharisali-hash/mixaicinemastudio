@@ -109,7 +109,8 @@ def panel_request(db, job: Job, c: Comic, page: dict, panel: dict) -> Generation
         params = _params(c, w, h, reference_ids=[m["gen"] for m in who], reference_labels=names,
                          model=mc.default_for("edit").id)
         prompt = (mn.ref_preamble(names) + "Draw a new comic panel with exactly these characters: keep each one's face, "
-                  f"hair, clothes and colours the same as in their picture, in a new pose for the scene. {body} "
+                  f"hair, clothes and colours the same as in their picture, in a new pose for the scene. "
+                  f"Each of them appears only once in the picture. {body} "
                   f"{looks} {style_of(c)}. {NO_WORDS}")
     else:
         prompt = f"{body} {looks} {style_of(c)}. {NO_WORDS}"
