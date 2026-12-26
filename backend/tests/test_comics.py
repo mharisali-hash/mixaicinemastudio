@@ -29,6 +29,8 @@ class Writer:
         self.lang = "en"
         self.writing = False  # the vision model says words were drawn into the art
         self.down = False
+        self.silent = False  # pages come back with hardly any speech
+        self.mute = False  # and the second ask for speech brings none
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -58,7 +60,13 @@ class Writer:
                    "lines": [{"kind": "speech", "who": "Zed", "text": a}, {"kind": "speech", "who": "Bano", "text": b}]}
             empty = {"scene": "Steam over an empty lane", "shot": "detail", "people": [],
                      "lines": [{"kind": "sfx", "who": "", "text": "HISS"}]}
+            if self.silent:
+                two = {**two, "lines": [{"kind": "caption", "who": "", "text": "Rain."}]}
             return {"pages": [{"panels": [two, empty, two]} for _ in range(n)]}
+        if title == "PageWords":
+            a, b = ("Tea?", "A robot!") if self.lang == "en" else ("چائے؟", "روبوٹ!")
+            say = [{"kind": "speech", "who": "Zed", "text": a}, {"kind": "thought", "who": "Bano", "text": b}]
+            return {"panels": [] if self.mute else [{"panel": i, "lines": say} for i in (1, 2, 3, 9)]}
         if title == "PanelLook":
             return {"heads": [{"name": "Zed", "left": 150, "top": 400, "right": 300, "bottom": 600},
                               {"name": "Bano", "left": 650, "top": 400, "right": 800, "bottom": 600}],
@@ -436,3 +444,74 @@ def test_heads_are_settled_by_side_when_names_dont_match():
     got = lk.heads_of(look, cast, {"z": 0.25, "b": 0.75})
     assert [(h["who"], h["x"]) for h in sorted(got, key=lambda h: h["x"])] == [("z", 0.1), ("b", 0.7)]
     assert lk.heads_of(None, cast, {}) == []
+
+
+# ---------------------------------------------------------------- speech on every page
+
+def words(c: dict) -> list[str]:
+    return [ln["text"] for p in c["pages"] for q in p["panels"] for ln in q["lines"]]
+
+
+def test_a_quiet_page_is_given_speech(client, writer):
+    writer.silent = True
+    c = make(client, pages=1)
+    assert c["status"] == "done" and not c["quiet"]
+    first = c["pages"][0]["panels"][0]["lines"]
+    # the caption that was there stays, ahead of the new balloons, and all of them are on the page
+    assert [ln["text"] for ln in first] == ["Rain.", "Tea?", "A robot!"] and all(ln["box"] for ln in first)
+    ask = next(x["user"] for x in writer.calls if x["schema"] == "PageWords")
+    assert "for panels 1, 2, 3" in ask and "caption: Rain." in ask
+
+
+@pytest.mark.parametrize("over", [{"idea": "A wordless comic about a robot"}, {"idea": "", "script": "Zed walks home."}])
+def test_no_speech_is_added_where_the_author_decided(client, writer, over):
+    writer.silent = True
+    c = make(client, pages=1, **over)
+    assert "Tea?" not in words(c) and not c["quiet"]
+    assert all(x["schema"] != "PageWords" for x in writer.calls)
+
+
+def test_speech_is_added_to_a_finished_book(client, writer):
+    writer.silent = writer.mute = True
+    c = make(client)
+    assert c["status"] == "done" and c["quiet"]
+    drawn = panel_gens()
+    # nothing came: the book stays whole and can be asked again
+    assert client.post(f"/api/comics/{c['id']}/dialogue").status_code == 202
+    run_all()
+    stuck = get(client, c["id"])
+    assert stuck["status"] == "failed" and all(p["drawn"] for p in stuck["pages"]) and words(stuck) == words(c)
+    writer.mute = False
+    assert client.post(f"/api/comics/{c['id']}/continue").status_code == 202
+    run_all()
+    done = get(client, c["id"])
+    assert done["status"] == "done" and not done["quiet"] and words(done).count("Tea?") == 9
+    assert panel_gens() == drawn and words(done).count("Rain.") == words(c).count("Rain.")
+    assert client.post(f"/api/comics/{c['id']}/dialogue").status_code == 409
+
+
+def test_added_urdu_speech_has_its_marks(client, writer):
+    writer.silent = writer.mute = True
+    writer.lang = "ur"
+    c = make(client, pages=1, language="ur")
+    writer.mute = False
+    client.post(f"/api/comics/{c['id']}/dialogue")
+    run_all()
+    new = [t for t in words(get(client, c["id"])) if t.replace(FATHA, "") in ("چائے؟", "روبوٹ!")]
+    assert len(new) == 6 and all(FATHA in t for t in new)
+
+
+def test_a_drawn_on_border_is_trimmed():
+    from PIL import ImageDraw
+
+    im = Image.new("RGB", (1000, 800), (250, 250, 250))
+    d = ImageDraw.Draw(im)
+    d.rectangle((30, 28, 969, 771), fill=(10, 10, 10))
+    d.rectangle((36, 34, 963, 765), fill=(200, 120, 60))
+    out, heads = pg.trim(im, [{"who": "z", "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1}])
+    assert out.getextrema() == ((200, 200), (120, 120), (60, 60))
+    assert abs(heads[0]["x"] * out.width + 38 - 500) < 3
+    # a white sky isn't a border
+    snow = Image.new("RGB", (1000, 800), (200, 120, 60))
+    ImageDraw.Draw(snow).rectangle((0, 0, 999, 300), fill=(255, 255, 255))
+    assert pg.trim(snow)[0].size == (1000, 800)

@@ -318,7 +318,8 @@ def comic_out(db: Session, c: Comic) -> dict:
                     "finished_at": stage(c, k).get("finished_at")} for k, label in STAGES],
         "cast": [{"id": m["id"], "name": m["name"], "look": m["look"], "picture": _pic(db, m.get("gen"))}
                  for m in story.get("cast") or []],
-        "pages": pages, "files": {"read": ready, "booklet": ready and len(pages) >= BOOKLET_FROM, "zip": ready},
+        "pages": pages, "quiet": sc.wants_talk(st) and any(p["kind"] == "page" and sc.quiet(p["panels"]) for p in c.pages or []),
+        "files": {"read": ready, "booklet": ready and len(pages) >= BOOKLET_FROM, "zip": ready},
         "job": job_out(job).model_dump(mode="json") if job is not None else None,
         "created_at": c.created_at, "updated_at": c.updated_at,
     }

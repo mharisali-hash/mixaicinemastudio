@@ -68,6 +68,7 @@ export function useComicEdits(id: string) {
     details: useMutation({ mutationFn: (b: { title?: string; author?: string }) => comicsApi.patch(id, b), onSuccess }),
     layout: useMutation({ mutationFn: (v: { page: string; layout: string }) => comicsApi.layout(id, v.page, v.layout), onSuccess }),
     lines: useMutation({ mutationFn: (v: { panel: string; lines: LineEdit[] }) => comicsApi.lines(id, v.panel, v.lines), onSuccess }),
+    speech: useMutation({ mutationFn: () => comicsApi.speech(id), onSuccess }),
     redraw: useMutation({
       mutationFn: ({ panel, ...body }: { panel: string; scene?: string; change?: string }) => comicsApi.redraw(id, panel, body),
       onSuccess,

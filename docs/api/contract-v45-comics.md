@@ -9,6 +9,7 @@ Access: the `image` right. API tokens: GET needs `read`, everything else `genera
 | `POST /api/comics` | 201, starts at once. `idea` or `script`; `pages` 1-24 (cover included), `language`, `style`, `size`, `title`, `author`, `cover`, `character_ids` (up to 4) |
 | `GET /api/comics` / `GET /api/comics/{id}` | list / everything about one; poll while `status` is `running` |
 | `POST /api/comics/{id}/continue` | carry on after a stop or a cancel, or draw missing panels |
+| `POST /api/comics/{id}/dialogue` | 202. Writes speech for the pages that have little (`quiet: true` on the comic); words and pictures already there stay. 409 when no page is quiet |
 | `PATCH /api/comics/{id}` | `title`, `author`; the cover is lettered again |
 | `PATCH /api/comics/{id}/pages/{page}` | `layout`, one of the page's `layouts` |
 | `PATCH /api/comics/{id}/panels/{panel}` | `lines` (all of them, in reading order): `{id?, kind, who?, text, x?, y?}`; x and y are the balloon's middle in shares of the panel |

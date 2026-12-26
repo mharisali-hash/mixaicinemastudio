@@ -194,7 +194,34 @@ class Run(StageRun):
         return True
 
     # ---------------------------------------------------------------- pages
+    def add_words(self) -> None:
+        """Speech for the quiet pages of a finished book, over the art it has. Saved only once every page has its
+        words, so a stop on the way leaves the book as it was."""
+        c, story = self.c, copy.deepcopy(self.c.story)
+        pages = copy.deepcopy(c.pages)
+        before, new = None, []
+        for i, p in enumerate(pages):
+            if p["kind"] != "page":
+                continue
+            if sc.quiet(p["panels"]):
+                self.tick(0.7 * i / len(pages), f"Writing speech for page {p['n']}")
+                got = sc.add_dialogue(self.st, c.language, story, p["panels"], p["n"], before, tick=self.tick)
+                if got:
+                    p["drawn"] = False
+                    new += got
+            before = p
+        if not new:
+            raise StageFailed("The writer didn't come up with any speech; try again")
+        self.allowed(" ".join(ln["text"] for ln in new))
+        sc.finish_marks(new, c.language, self.tick)
+        story.pop("add_words", None)
+        svc.save_story(c, story)
+        svc.save_pages(c, pages)
+        self.db.commit()
+
     def stage_pages(self, _reviewed):
+        if (self.c.story or {}).get("add_words"):
+            self.add_words()
         pages = copy.deepcopy(self.c.pages)
         for i, p in enumerate(pages):
             for q in p["panels"]:
@@ -233,7 +260,8 @@ def handle(ctx) -> dict:
         run.db.rollback()
         msg = str(e) or type(e).__name__
         if isinstance(e, LLMError):
-            msg = "The story writer couldn't be reached. Try again in a minute."
+            msg = ("The story writer is busy with other work. Try again in a while." if "didn't answer" in msg
+                   else "The story writer couldn't be reached. Try again in a minute.")
         c = run.db.get(Comic, run.c.id)
         if c is not None and run.current:
             rec = svc.stage(c, run.current)

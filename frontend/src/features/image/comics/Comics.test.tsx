@@ -55,6 +55,7 @@ function comic(extra: Partial<Comic> = {}): Comic {
         ],
       },
     ],
+    quiet: false,
     files: { read: true, booklet: false, zip: true },
     job: null,
     updated_at: T,
@@ -168,6 +169,16 @@ describe('a finished comic', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^1/ }))
     await userEvent.click(within(screen.getByRole('region', { name: 'Page layout' })).getByRole('button', { name: 'Layout 2' }))
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ path: '/comics/c1/pages/p1', body: { layout: '2b' } }))
+  })
+})
+
+describe('a comic with little speech', () => {
+  it('offers bubbles, and only then', async () => {
+    const calls = serve(comic({ quiet: true }), (method) => (method === 'POST' ? comic({ status: 'running' }) : undefined))
+    renderAt('/image/comics/c1', routes)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add speech bubbles' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/comics/c1/dialogue')).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add speech bubbles' })).toBeNull())
   })
 })
 

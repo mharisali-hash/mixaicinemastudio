@@ -5,7 +5,7 @@ import re
 from pydantic import BaseModel, Field
 
 from app import aerab
-from app.llm import chat_sync
+from app.llm import LLMError, chat_sync
 from app.models import new_id
 
 log = logging.getLogger("mixai.comics")
@@ -14,6 +14,10 @@ BATCH = 3  # pages asked for at once; more and the later ones come out thin
 MAX_CAST, MAX_IN_PANEL, MAX_LINES = 4, 3, 3
 LINE_CHARS = 180  # what an edited line may hold; the writer is asked for far less
 SIDES = {"left": 0.25, "centre": 0.5, "center": 0.5, "middle": 0.5, "right": 0.75}
+
+TALK = ("speech", "thought", "shout")
+# the author asked for a comic without words
+WORDLESS = re.compile(r"\b(wordless|no (words|dialogue|dialog|speech|text)|without (any )?(words|dialogue|dialog|speech|text)|silent comic)\b", re.I)
 
 # what the lettering fonts can draw
 LANGUAGES = {"en": "English", "ur": "Urdu", "ur-latn": "Roman Urdu", "ar": "Arabic", "fa": "Persian", "ps": "Pashto",
@@ -59,6 +63,15 @@ class PageDraft(BaseModel):
 
 class ComicPages(BaseModel):
     pages: list[PageDraft] = Field(default_factory=list)
+
+
+class PanelWords(BaseModel):
+    panel: int = 0
+    lines: list[LineDraft] = Field(default_factory=list)
+
+
+class PageWords(BaseModel):
+    panels: list[PanelWords] = Field(default_factory=list)
 
 
 SYSTEM = ("You write and break down comic books: clear stories told in pictures, with short natural dialogue. "
@@ -108,16 +121,85 @@ def pages_messages(st: dict, language: str, story: dict, first: int, count: int,
     parts.append(f"""Now break down pages {first} to {first + count - 1} of {total}, exactly {count} page(s), 3 to 6 panels each.
 Vary the number of panels. For each panel:
 - scene: 20 to 45 words in English, what the picture shows: who does what, their expression, the place, the light. Only
-  things that can be seen. Never mention speech bubbles, captions or written words.
+  things that can be seen. Never mention speech bubbles, captions or written words. Most panels show the characters
+  doing something together; at most one panel a page is an empty place or an object, and no two show the same view.
 - shot: wide, medium, close or detail. Start a new place with a wide shot, and vary them.
 - people: the cast members visible in it (at most {MAX_IN_PANEL}), by name, each with side: left, centre or right. Two
   people talking stand on different sides; the one who speaks first stands {"right" if is_rtl(language) else "left"}.
 - lines: 0 to {MAX_LINES}, in reading order. kind: speech, thought, shout, caption (the narrator: a time, a place, a jump)
   or sfx (one loud word). who: the cast name, empty for caption and sfx. text: at most 16 words, and usually under 10.
-  Some panels need no words. Don't describe in a caption what the picture already shows.""")
+  {_talk_rule(st)}""")
     parts.append('Answer as {"pages": [{"panels": [{"scene": "...", "shot": "...", "people": [{"name": "...", '
                  '"side": "left"}], "lines": [{"kind": "speech", "who": "...", "text": "..."}]}]}]}.')
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(parts)}]
+
+
+def _talk_rule(st: dict) -> str:
+    if not wants_talk(st):
+        return "Don't describe in a caption what the picture already shows."
+    return ("The characters tell the story by talking: they ask, answer, joke, argue and react. At least two panels in "
+            "three have speech, thought or shout, several of them an exchange between two people. Someone alone thinks "
+            "or mutters. At most one caption a page, and never one that describes what the picture already shows.")
+
+
+def wants_talk(st: dict) -> bool:
+    """Not when the words are the author's own, or they asked for none."""
+    return not st.get("script") and not WORDLESS.search(st.get("idea") or "")
+
+
+def talks(panel: dict) -> bool:
+    return any(ln["kind"] in TALK for ln in panel["lines"])
+
+
+def quiet(panels: list[dict]) -> bool:
+    """A page that reads like a slideshow: under half of its panels have anyone saying or thinking something."""
+    return sum(map(talks, panels)) * 2 < len(panels)
+
+
+def words_messages(st: dict, language: str, story: dict, panels: list[dict], n: int, before: str) -> list[dict]:
+    names = {c["id"]: c["name"] for c in story["cast"]}
+    rows = []
+    for i, p in enumerate(panels, 1):
+        said = " / ".join(f"{names.get(ln['who']) or ln['kind']}: {ln['text']}" for ln in p["lines"])
+        who = ", ".join(names[c] for c in p["cast"] if c in names) or "nobody"
+        rows.append(f"Panel {i}. In it: {who}. {p['scene']}" + (f" Words so far: {said}" if said else ""))
+    parts = [_brief(st, language), f"The book is called {story['title']}.",
+             "The cast:\n" + "\n".join(f"- {c['name']}: {c['look']}" for c in story["cast"]),
+             "The whole plan:\n" + "\n".join(f"Page {i}: {p}" for i, p in enumerate(story["plan"], 1))]
+    if before:
+        parts.append(f"The page before ended with: {before}")
+    need = ", ".join(str(i) for i, p in enumerate(panels, 1) if not talks(p))
+    parts.append(f"The panels of page {n}, already drawn:\n" + "\n".join(rows))
+    parts.append(f"""Write the missing dialogue for panels {need}, so the page reads as one lively conversation that tells the story.
+- 1 or 2 lines for each of these panels. kind: speech, thought or shout. who: a cast name. text: usually under 10 words,
+  at most 16.
+- Only people in the panel speak in it. Where nobody is, someone just out of the picture speaks.
+- Someone alone thinks or mutters. A reply answers what was said before it. Don't repeat words that are already there.""")
+    parts.append('Answer as {"panels": [{"panel": 1, "lines": [{"kind": "speech", "who": "...", "text": "..."}]}]}.')
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(parts)}]
+
+
+def add_dialogue(st: dict, language: str, story: dict, panels: list[dict], n: int, before: dict | None, tick=None) -> list[dict]:
+    """Gives the silent panels of a page something to say. Words already there stay. Returns the new lines."""
+    data = chat_sync("creative", words_messages(st, language, story, panels, n, last_words(before)), schema=PageWords,
+                     think=False, temperature=0.7, max_tokens=900, tick=tick).data
+    new = []
+    for w in data.panels:
+        if not 1 <= w.panel <= len(panels) or talks(panels[w.panel - 1]):
+            continue
+        p = panels[w.panel - 1]
+        room = min(2, MAX_LINES - len(p["lines"]))
+        lines = [new_line(ln.kind if ln.kind.strip().lower() in TALK else "speech", _cast_id(ln.who, story["cast"]),
+                          _tidy(ln.text, 140)) for ln in w.lines if ln.text.strip()][:max(0, room)]
+        p["lines"] = p["lines"] + lines
+        new += lines
+    return new
+
+
+def finish_marks(lines: list[dict], language: str, tick=None) -> None:
+    if lines and is_rtl(language):
+        for ln, text in zip(lines, aerab.finish_lines_sync([ln["text"] for ln in lines], language, tick, "comic")):
+            ln["text"] = text
 
 
 def is_rtl(language: str) -> bool:
@@ -207,8 +289,14 @@ def write_pages(st: dict, language: str, story: dict, first: int, count: int, be
         log.warning("comic pages %d-%d came back as %s", first, first + count - 1, [len(p) for p in got])
     if len(got) < count or not all(got):
         raise ValueError(f"The writer left out part of pages {first} to {first + count - 1}; try again")
-    if is_rtl(language):
-        lines = [ln for pg in got for p in pg for ln in p["lines"]]
-        for ln, text in zip(lines, aerab.finish_lines_sync([ln["text"] for ln in lines], language, tick, "comic")):
-            ln["text"] = text
+    if wants_talk(st):
+        for i, panels in enumerate(got):
+            if not quiet(panels):
+                continue
+            try:
+                add_dialogue(st, language, story, panels, first + i, {"panels": got[i - 1]} if i else before, tick)
+            except LLMError as e:
+                # a quiet page is still a page, and its words can be added later
+                log.warning("comic page %d stays quiet: %s", first + i, e)
+    finish_marks([ln for pg in got for p in pg for ln in p["lines"]], language, tick)
     return got

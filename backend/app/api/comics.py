@@ -172,6 +172,20 @@ def continue_comic(comic_id: str, db: Session = Depends(get_db), cur: CurrentUse
     return job_out(job)
 
 
+@router.post("/{comic_id}/dialogue", status_code=202, summary="Add speech bubbles",
+             description="Writes speech for the pages that have little, over the pictures they have. Words already there "
+                         "stay. No picture is drawn again.")
+def add_dialogue(comic_id: str, db: Session = Depends(get_db), cur: CurrentUser = Depends(require_editor)):
+    c = _comic(db, cur, comic_id, idle=True)
+    if not any(p["kind"] == "page" and sc.quiet(p["panels"]) for p in _editable(c)):
+        raise HTTPException(409, "Every page has speech already; choose a panel to add more")
+    svc.save_story(c, {**(c.story or {}), "add_words": True})
+    svc.reset_from(c, "pages")
+    svc.queue(db, c)
+    db.commit()
+    return svc.comic_out(db, c)
+
+
 def _redraw_pages(db: Session, c: Comic, pages: list[dict], which: list[dict]) -> dict:
     for p in which:
         svc.draw_page(db, c, p)

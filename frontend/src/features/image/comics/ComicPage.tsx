@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { ArrowLeft, BookOpen, Download, FileText, Images } from 'lucide-react'
+import { ArrowLeft, BookOpen, Download, FileText, Images, MessageCircle } from 'lucide-react'
 import { ErrorState } from '@/components/studio/states'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -71,6 +71,7 @@ function Workspace({ comic }: { comic: Comic }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-5 md:px-8">
           <Progress comic={comic} />
+          {editable && comic.quiet && <AddSpeech edit={edit} />}
           {page && (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
               <div className="flex min-w-0 flex-col gap-3">
@@ -164,6 +165,23 @@ function Progress({ comic }: { comic: Comic }) {
       {(go.isError || cancel.isError) && (
         <p role="alert" className="text-small text-studio-danger">
           {(go.error ?? cancel.error)?.message}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function AddSpeech({ edit }: { edit: ReturnType<typeof useComicEdits> }) {
+  return (
+    <section aria-label="Speech bubbles" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[8px] border border-studio-border bg-studio-panel px-4 py-3">
+      <p className="mr-auto min-w-0 text-body">Some pages have little speech. Bubbles can be added without drawing the pictures again.</p>
+      <Button type="button" size="sm" variant="primary" loading={edit.speech.isPending} onClick={() => edit.speech.mutate(undefined, { onSuccess: () => announce('Writing the speech.') })}>
+        <MessageCircle aria-hidden />
+        Add speech bubbles
+      </Button>
+      {edit.speech.isError && (
+        <p role="alert" className="basis-full text-small text-studio-danger">
+          {edit.speech.error.message}
         </p>
       )}
     </section>

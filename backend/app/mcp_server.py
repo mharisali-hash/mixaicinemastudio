@@ -1131,17 +1131,22 @@ def edit_comic(
     author: Annotated[str | None, Field(max_length=80, description="Printed on the cover")] = None,
     page_id: Annotated[str | None, Field(description="With layout: the page to rearrange")] = None,
     layout: Annotated[str | None, Field(max_length=8, description="One of the page's layouts from get_comic")] = None,
+    add_speech: Annotated[bool, Field(description="Write speech bubbles for the pages that have few. Takes a minute or "
+                                                  "more; follow it with get_comic")] = False,
 ) -> dict:
-    """Change a finished comic's title or author, or one page's panel layout. Nothing is drawn again."""
-    from app.api.comics import ComicPatch, PagePatch, patch_comic, patch_page
+    """Change a finished comic's title or author, one page's panel layout, or add speech bubbles to quiet pages. No
+    picture is drawn again."""
+    from app.api.comics import ComicPatch, PagePatch, add_dialogue, patch_comic, patch_page
 
     with acting(ctx, "generate") as (db, cur):
-        if bool(page_id) != bool(layout) or (title is None and author is None and not page_id):
-            raise ToolError("Give title or author, or page_id together with layout")
+        if bool(page_id) != bool(layout) or (title is None and author is None and not page_id and not add_speech):
+            raise ToolError("Give title or author, page_id together with layout, or add_speech")
         if title is not None or author is not None:
             out = patch_comic(comic_id, ComicPatch(title=title, author=author), db=db, cur=cur)
         if page_id:
             out = patch_page(comic_id, page_id, PagePatch(layout=layout), db=db, cur=cur)
+        if add_speech:
+            out = add_dialogue(comic_id, db=db, cur=cur)
         return {"comic_id": comic_id, "title": out["title"], "status": out["status"], "next": "get_comic"}
 
 

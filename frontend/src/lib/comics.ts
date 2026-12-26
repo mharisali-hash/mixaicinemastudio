@@ -62,6 +62,8 @@ export interface Comic {
   stages: (Omit<QuickStage, 'key'> & { key: string })[]
   cast: { id: string; name: string; look: string; picture: ComicPicture | null }[]
   pages: ComicPage[]
+  // some page has little speech, and more can be written over its art
+  quiet: boolean
   files: { read: boolean; booklet: boolean; zip: boolean }
   job: Job | null
   updated_at: string
@@ -115,6 +117,7 @@ export const comicsApi = {
   lines: (id: string, panel: string, lines: LineEdit[]) => request<Comic>('PATCH', `${base(id)}/panels/${panel}`, { lines }),
   redraw: (id: string, panel: string, body: { scene?: string; change?: string }) =>
     request<Comic>('POST', `${base(id)}/panels/${panel}/redraw`, body),
+  speech: (id: string) => request<Comic>('POST', `${base(id)}/dialogue`, {}),
   fileUrl: (id: string, which: 'read' | 'booklet' | 'zip') => `${API_BASE}${base(id)}/file/${which}`,
 }
 

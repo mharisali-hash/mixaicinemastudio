@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 from app.comics import layouts as lo
@@ -11,6 +12,36 @@ from app.print_studio.export import Page, write_pdf
 FRAME = (18, 16, 20)
 EMPTY = (226, 222, 214)
 QUALITY = 92
+
+
+def trim(im: Image.Image, heads: list[dict] | None = None) -> tuple[Image.Image, list[dict]]:
+    """Without the white margin and black frame the picture models like to draw round a comic panel: the page has
+    frames of its own. Only when there is such a margin on three sides, so a white sky or snow stays."""
+    heads = heads or []
+    a = np.asarray(im.convert("L"))
+    h, w = a.shape
+
+    def edge(rows: np.ndarray) -> tuple[int, int]:
+        """(white margin, margin with the dark line inside it) in rows from the first one."""
+        most = int(len(rows) * 0.08)
+        white = 0
+        while white < most and (rows[white] > 225).mean() > 0.97:
+            white += 1
+        end = white
+        # the line runs between the margins of the other two sides, so it isn't as wide as the picture
+        while white and end < white + most // 2 and (rows[end] < 90).mean() > 0.8:
+            end += 1
+        return white, end
+
+    sides = [edge(a), edge(a[::-1]), edge(a.T), edge(a.T[::-1])]
+    if sum(s[0] >= 3 for s in sides) < 3:
+        return im, heads
+    # a couple more pixels for the soft edge of the line
+    top, bottom, left, right = (s[1] + 2 if s[0] else 0 for s in sides)
+    nw, nh = w - left - right, h - top - bottom
+    moved = [{**q, "x": (q["x"] * w - left) / nw, "y": (q["y"] * h - top) / nh, "w": q["w"] * w / nw,
+              "h": q["h"] * h / nh} for q in heads]
+    return im.crop((left, top, w - right, h - bottom)), moved
 
 
 def fit(im: Image.Image, w: int, h: int, heads: list[dict] | None = None) -> tuple[Image.Image, list[dict]]:
@@ -48,7 +79,8 @@ def render(page: dict, art: dict[str, Path], *, size: str, language: str, rtl: b
         heads: list[dict] = []
         if src is not None:
             with Image.open(src) as im:
-                tile, heads = fit(im, w, h, panel.get("heads"))
+                clean, heads = trim(im, panel.get("heads"))
+                tile, heads = fit(clean, w, h, heads)
         else:
             tile = Image.new("RGB", (w, h), EMPTY)
         if cover:
