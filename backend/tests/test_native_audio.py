@@ -5,6 +5,7 @@ import pytest
 
 from app import native_audio as na
 from app.drivers.comfy import plan_generation
+from app.workflows import build
 from app.llm import prompts as P
 
 
@@ -74,6 +75,33 @@ def test_lip_synced_and_silent_graphs_are_left_alone(tmp_path):
     assert plan.template == "ltx23_ia2v" and plan.inputs["prompt"] == "A quiet harbour."
     plan = plan_generation("video", "A quiet harbour.", {"model": "wan22_t2v"}, 1, Lookup(tmp_path))
     assert plan.inputs["prompt"] == "A quiet harbour."
+
+
+def test_a_long_talk_is_shared_between_the_pieces():
+    talk = ('Two friends on a roof at sunset. She turns and says in English: "You are really leaving tomorrow? So soon." '
+            'He nods and says: "The train is at six." She says: "Then stay for the sunset." '
+            'He laughs and says: "That is why I came." Slow push in, a sign reads "OPEN", distant traffic.')
+    got = na.share_lines(talk, 3)
+    assert all("Two friends on a roof" in p and "distant traffic" in p and '"OPEN"' in p for p in got)
+    lines = [q for q in na.quoted(talk) if q != "OPEN"]
+    assert [q for p in got for q in na.quoted(p) if q != "OPEN"] == lines  # each once, in order
+    assert all(any(q in p for q in lines) for p in got)
+    # more pieces than lines: the rest carry the scene alone and ask for no speech
+    many = na.share_lines(talk, 9)
+    quiet = [p for p in many if na.quoted(p) == ["OPEN"]]
+    assert sum(len(na.quoted(p)) - 1 for p in many) == 4 and len(quiet) >= 5
+    ur = 'ایک باغ۔ وہ کہتی ہے: "ہم گھر چلیں؟" وہ کہتا ہے: "ابھی نہیں۔"'
+    assert [na.quoted(p) for p in na.share_lines(ur, 2)] == [["ہم گھر چلیں؟"], ["ابھی نہیں۔"]]
+    plain = "A quiet harbour at dawn. Boats rock."
+    assert na.share_lines(plain, 3) == [plain] * 3 and na.share_lines(talk, 1) == [talk]
+
+
+def test_ltx_clips_are_decoded_in_one_stretch():
+    # blocks of 64 frames left a soft, doubled moment at frames 56, 112 and 168 of every piece (26 Dec)
+    for t in ("ltx23_i2v", "ltx23_extend", "ltx23_two_stage", "ltx23_extend_hq", "ltx23_ia2v", "ltx23_ia2v_extend"):
+        g, _ = build(t, {"prompt": "x", "context_video": "c.mp4", "speech_audio": "s.wav", "first_image": "f.png"})
+        dec = [n["inputs"] for n in g.values() if n["class_type"] == "VAEDecodeTiled"]
+        assert dec and all(d["temporal_size"] > 257 for d in dec), t
 
 
 def test_motion_prompts_never_carry_dialogue():

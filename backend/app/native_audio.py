@@ -47,6 +47,39 @@ def quoted(text: str) -> list[str]:
     return [q.strip() for m in QUOTED.finditer(text or "") for q in m.groups() if q and q.strip()]
 
 
+def _sentences(text: str) -> list[str]:
+    """Split after . ! ? ۔ ؟ and line breaks, but never inside quotes; a quote that ends its own sentence ends ours."""
+    spans = [m.span() for m in QUOTED.finditer(text)]
+    out, start = [], 0
+    for m in re.finditer(r"[.!?۔؟।][\"”»]?\s+|\n+", text):
+        if any(a < m.start() and m.start() + 1 < b - 1 for a, b in spans):
+            continue
+        out.append(text[start:m.end()].strip())
+        start = m.end()
+    return [s for s in [*out, text[start:].strip()] if s]
+
+
+def _is_spoken(sentence: str) -> bool:
+    # a shop sign is in quotes too, so there has to be a voice word or a colon in front
+    return any(_TALK.search(QUOTED.sub("", sentence)) or sentence[:m.start()].rstrip().endswith(":")
+               for m in QUOTED.finditer(sentence))
+
+
+def share_lines(prompt: str, pieces: int) -> list[str]:
+    """The prompt for each piece of a long clip: the scene in all of them, every spoken line in one, in order.
+    With the whole prompt in every piece, each piece started the conversation again."""
+    parts = _sentences(prompt or "")
+    spoken = {i: sum(len(q.split()) for q in quoted(s)) for i, s in enumerate(parts) if _is_spoken(s)}
+    if pieces < 2 or not spoken:
+        return [prompt] * pieces
+    total, said, where = sum(spoken.values()) or 1, 0, {}
+    for i, words in spoken.items():
+        where[i] = min(pieces - 1, int((said + words / 2) / total * pieces))
+        said += words
+    return [" ".join(s for i, s in enumerate(parts) if where.get(i, k) == k) or "The same scene carries on."
+            for k in range(pieces)]
+
+
 def looks_english(text: str) -> bool:
     """True when a line reads as English: Latin letters only and more English words than Roman Urdu ones."""
     if aerab.has_script(text) or any(rx.search(text or "") for _, rx in _SCRIPTS):

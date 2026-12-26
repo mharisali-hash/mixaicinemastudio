@@ -56,7 +56,7 @@
          "inputs": {"positive": ["22", 0], "negative": ["22", 1], "latent": ["40", 0]}},
   "42": {"class_type": "VAEDecodeTiled", "_meta": {"title": "Decode"},
          "inputs": {"samples": ["41", 2], "vae": ["1", 2], "tile_size": 512, "overlap": 64,
-                    "temporal_size": 64, "temporal_overlap": 8}},
+                    "temporal_size": 4096, "temporal_overlap": 4}},
   "43": {"class_type": "LTXVAudioVAEDecode", "_meta": {"title": "AudioDecode"},
          "inputs": {"samples": ["40", 1], "audio_vae": ["3", 0]}},
   "44": {"class_type": "VHS_VideoCombine", "_meta": {"title": "Save"},

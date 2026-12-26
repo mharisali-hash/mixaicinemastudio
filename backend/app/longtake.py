@@ -26,6 +26,7 @@ from app.config import get_settings
 from app.llm import LLMError, chat_sync, film
 from app.llm import prompts as P
 from app.models import Character, Generation, Location, Project, Scene, Shot
+from app.native_audio import share_lines
 from app.workflows import frames_for, snap_8n1
 
 log = logging.getLogger("mixai.longtake")
@@ -567,7 +568,9 @@ def resolve_beats(ctx, gen: Generation, shot: Shot | None, chunks: list[dict], d
         # a chunk re-roll pins its prompts in params; keep them
         return [c.get("prompt") or "" for c in chunks], "params"
     if shot is None:
-        return [gen.prompt] * len(chunks), "take_prompt"
+        if (gen.params or {}).get("speech_audio"):
+            return [gen.prompt] * len(chunks), "take_prompt"
+        return share_lines(gen.prompt, len(chunks)), "take_prompt"
     if beats_fit(shot.beats, chunks, duration):
         return [b["prompt"] for b in shot.beats], "shot"
     ctx.progress(0.01, "Writing the take's beats…")
@@ -577,7 +580,7 @@ def resolve_beats(ctx, gen: Generation, shot: Shot | None, chunks: list[dict], d
     except (LLMError, LongTakeError) as e:
         # the take still renders, every chunk just follows the whole-take motion prompt
         log.warning("beats unavailable for %s, using the take prompt: %s", gen.id, e)
-        return [gen.prompt] * len(chunks), f"take_prompt ({str(e)[:120]})"
+        return share_lines(gen.prompt, len(chunks)), f"take_prompt ({str(e)[:120]})"
     if abs(float(shot.duration_s) - duration) < 0.05:
         shot.beats = beats
         ctx.db.commit()
@@ -600,7 +603,9 @@ def _spoken_with_aerab(ctx, gen: Generation, beats: list[str]) -> list[str]:
 
 
 def chunk_prompt(db: Session, shot: Shot | None, beat: str, take_prompt: str) -> str:
-    if shot is None or beat.strip() == take_prompt.strip():
+    if shot is None:
+        return beat.strip() or take_prompt
+    if beat.strip() == take_prompt.strip():
         return take_prompt
     anchors = sb.world_anchors(db, shot)
     text = f"{beat.strip()}\n{anchors}" if anchors and anchors not in beat else beat.strip()

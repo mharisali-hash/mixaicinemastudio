@@ -78,7 +78,7 @@
 
   "60": {"class_type": "VAEDecodeTiled", "_meta": {"title": "Decode"},
          "inputs": {"samples": ["51", 0], "vae": ["1", 2], "tile_size": 512, "overlap": 64,
-                    "temporal_size": 64, "temporal_overlap": 8}},
+                    "temporal_size": 4096, "temporal_overlap": 4}},
   "61": {"class_type": "LTXVAudioVAEDecode", "_meta": {"title": "AudioDecode"},
          "inputs": {"samples": ["48", 1], "audio_vae": ["4", 0]}},
   "62": {"class_type": "VHS_VideoCombine", "_meta": {"title": "Save"},
