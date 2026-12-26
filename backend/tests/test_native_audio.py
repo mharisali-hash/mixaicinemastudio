@@ -61,6 +61,7 @@ def test_quoted_lines_get_their_language():
     ("video", {"model": "ltx23_hq"}, "ltx23_two_stage"),
     ("take", {"first_frame_id": "k1"}, "ltx23_i2v"),
     ("take_chunk", {"num_frames": 97, "context_video": "ctx.mp4"}, "ltx23_extend"),
+    ("take_chunk", {"num_frames": 97, "context_video": "ctx.mp4", "quality": "hq"}, "ltx23_extend_hq"),
 ])
 def test_every_native_audio_graph_gets_the_clause(tmp_path, kind, params, template):
     plan = plan_generation(kind, "A quiet harbour at dawn.", params, 1, Lookup(tmp_path))

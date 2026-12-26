@@ -93,7 +93,7 @@ def test_catalog_shape_and_defaults(client):
     assert video["wan22_t2v"]["capabilities"] == ["t2v"] and video["wan22_t2v"]["audio"] is False
     assert video["wan22_t2v"]["max_duration_s"] == 5.0
     assert video["ltx23_distilled"]["audio"] and "longtake" in video["ltx23_distilled"]["capabilities"]
-    assert video["ltx23_hq"]["max_duration_s"] == pytest.approx(10.67, abs=0.01)
+    assert video["ltx23_hq"]["max_duration_s"] == video["ltx23_distilled"]["max_duration_s"] == 300
     assert video["ltx23_hq"]["smooth_motion"]["available"] and "smooth_motion" not in video["wan22_t2v"]
     assert client.get("/api/models?type=nope").status_code == 422
 
@@ -301,8 +301,8 @@ def test_videos_generate_validation(client):
     assert bad.status_code == 422 and "text only" in bad.json()["detail"]
     bad = client.post("/api/videos/generate", json={"prompt": "a fox", "model": "wan22_t2v", "duration_s": 8})
     assert bad.status_code == 422 and "up to 5.0 s" in bad.json()["detail"]
-    bad = client.post("/api/videos/generate", json={"prompt": "a fox", "model": "ltx23_hq", "duration_s": 20})
-    assert bad.status_code == 422
+    long = client.post("/api/videos/generate", json={"prompt": "a fox", "model": "ltx23_hq", "duration_s": 20})
+    assert long.status_code == 202, long.text
     bad = client.post("/api/videos/generate", json={"prompt": "a fox", "model": "wan22_t2v", "smooth_motion": True})
     assert bad.status_code == 422 and "Smooth motion" in bad.json()["detail"]
     bad = client.post("/api/videos/generate", json={"prompt": "a fox", "duration_s": 30, "smooth_motion": True})
@@ -388,18 +388,21 @@ def test_take_quality_rules(client, project, fast_driver):
         assert g.params["quality"] == "hq" and g.params["smooth_motion"] is True
 
     long = _shot_with_start(client, project, fast_driver, 20)
-    bad = client.post(f"/api/shots/{long['id']}/takes", json={"count": 1, "quality": "hq"})
-    assert bad.status_code == 422 and "Standard" in bad.json()["detail"]
+    r = client.post(f"/api/shots/{long['id']}/takes", json={"count": 1, "quality": "hq"})
+    assert r.status_code == 202, r.text
+    with SessionLocal() as db:
+        p = db.get(Generation, db.get(Job, r.json()[0]["id"]).generation_id).params
+        assert p["quality"] == "hq" and p["longtake"] and (p["width"], p["height"]) == (1280, 704)
     bad = client.post(f"/api/shots/{long['id']}/takes", json={"count": 1, "smooth_motion": True})
     assert bad.status_code == 422
 
-    # a project default of HQ falls back on long takes, with a note
+    # a project default of HQ holds for long takes too
     client.patch(f"/api/projects/{project['id']}", json={"settings": {"video_quality": "hq"}})
     r = client.post(f"/api/shots/{long['id']}/takes", json={"count": 1})
     assert r.status_code == 202
     with SessionLocal() as db:
         g = db.get(Generation, db.get(Job, r.json()[0]["id"]).generation_id)
-        assert g.params["quality"] == "standard" and "Standard" in g.params["quality_note"]
+        assert g.params["quality"] == "hq" and "quality_note" not in g.params
     r = client.post(f"/api/shots/{short['id']}/takes", json={"count": 1})
     with SessionLocal() as db:
         assert db.get(Generation, db.get(Job, r.json()[0]["id"]).generation_id).params["quality"] == "hq"

@@ -20,7 +20,7 @@ import { announce } from '@/stores/ui'
 import { ExtendShotDialog } from '@/features/storyboard/ShotDialogs'
 import { ShotActivityPill } from '@/features/storyboard/ShotActivityPill'
 import { useShotListActions } from '@/features/storyboard/useShotList'
-import { HQ_LONG_TAKE_REASON, SMOOTH_LONG_TAKE_REASON, useRenderOptions } from './renderOptions'
+import { SMOOTH_LONG_TAKE_REASON, useRenderOptions } from './renderOptions'
 import { TakeThumb } from './TakeThumb'
 import { takesInOrder } from './takes'
 
@@ -186,9 +186,9 @@ export function RenderShotRow(p: Props) {
               <FastForward aria-hidden />
               Extend shot
             </Button>
-            {long && (opts.quality === 'hq' || opts.smoothOn) && (
+            {long && opts.smoothOn && (
               <span role="note" className="text-small text-studio-muted">
-                {opts.quality === 'hq' ? HQ_LONG_TAKE_REASON : SMOOTH_LONG_TAKE_REASON}
+                {SMOOTH_LONG_TAKE_REASON}
               </span>
             )}
             {long && count > 1 && (
@@ -244,7 +244,7 @@ export function RenderShotRow(p: Props) {
         description={
           <>
             {formatDuration(duration)} each
-            {opts.quality === 'hq' && !long ? ', high quality' : ''}
+            {opts.quality === 'hq' ? ', high quality' : ''}
             {opts.smoothOn && !long ? ', smooth motion' : ''}
             {duration !== shot.duration_s && ` (the shot is set to ${formatDuration(shot.duration_s)})`}.{' '}
             {estimate && `${estimateText(estimate, count)}.`}

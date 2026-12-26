@@ -546,10 +546,13 @@ class Autopilot:
                 log.debug("take estimate unavailable: %s", e)
                 m = None
             if m and m.get("basis") == "measured":
-                rough = sum(longtake.estimate(s.duration_s)["est_wall_s"] for s in shots)
+                rough = sum(longtake.estimate(s.duration_s, quality=self._long_quality(s.duration_s))["est_wall_s"] for s in shots)
                 lo += m["low_s"] - rough * 0.75
                 hi += m["high_s"] - rough * 1.6
         return [max(0, int(lo)), max(int(lo) + 1, int(hi))]
+
+    def _long_quality(self, seconds: float) -> str | None:
+        return (self.project.settings or {}).get("video_quality") if longtake.is_long(seconds) else None
 
     def eta(self) -> int:
         # TODO: calibrate from this server's finished autopilot jobs instead of fixed figures
@@ -557,7 +560,7 @@ class Autopilot:
         n = len(self.scenes()) or target_scenes(d)
         cast = len(self.characters()) + len(self.locations()) or 2
         shots = sb.project_shots(self.db, self.project.id)
-        render = sum(longtake.estimate(s.duration_s)["est_wall_s"] for s in shots) if shots else \
+        render = sum(longtake.estimate(s.duration_s, quality=self._long_quality(s.duration_s))["est_wall_s"] for s in shots) if shots else \
             n * longtake.estimate(d / n)["est_wall_s"]
         per = {
             "outline": LLM_S * (n + 2),

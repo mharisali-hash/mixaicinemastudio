@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,17 +20,17 @@ FIXTURE = Path(__file__).parent / "fixtures" / "comfy_object_info.json"
 
 # ------------------------------------------------------------------ planning
 
-@pytest.mark.parametrize("seconds,count", [(10, 1), (20, 3), (30, 4), (60, 8), (300, 40)])
+@pytest.mark.parametrize("seconds,count", [(10, 1), (20, 3), (30, 5), (60, 9), (300, 43)])
 def test_chunk_plan_math(seconds, count):
     chunks = lt.plan_chunks(seconds)
     assert len(chunks) == count
     assert all((c["frames"] - 1) % 8 == 0 for c in chunks)
     assert all(c["frames"] <= 193 for c in chunks) or count == 1
     # joined length is exactly the single-pass frame count for that duration
-    joined = sum(c["frames"] for c in chunks) - 9 * (count - 1)
+    joined = sum(c["frames"] for c in chunks) - 25 * (count - 1)
     assert joined == frames_for(seconds, 24)
     for a, b in zip(chunks, chunks[1:]):
-        assert b["start_frame"] == a["start_frame"] + a["frames"] - 9  # 9 shared context frames
+        assert b["start_frame"] == a["start_frame"] + a["frames"] - 25  # 25 shared context frames
     # evenly spread: no stub chunk at the end
     assert max(c["frames"] for c in chunks) - min(c["frames"] for c in chunks) <= 8
 
@@ -102,6 +103,68 @@ def test_comfy_chunk_plans(tmp_path):
     assert fb.template == "ltx23_i2v" and fb.images["first_image"].name == "last.png"
 
 
+def test_high_quality_chunks_run_two_passes(tmp_path):
+    class Lookup:
+        def generation_file(self, gid):
+            return tmp_path / f"{gid}.png"
+
+    base = {"kind": "take_chunk", "num_frames": 185, "fps": 24, "width": 704, "height": 1280, "quality": "hq"}
+    p0 = plan_generation("take_chunk", "a", {**base, "first_frame_id": "S"}, 3, Lookup())
+    assert p0.template == "ltx23_two_stage" and p0.inputs["half_height"] == 640
+    ext = plan_generation("take_chunk", "b", {**base, "context_video": str(tmp_path / "t.mp4"), "context_frames": 25},
+                          3, Lookup())
+    assert ext.template == "ltx23_extend_hq"
+    for end in ({}, {"last_image": "e.png"}):
+        g, _ = build("ltx23_extend_hq", {**ext.inputs, "context_video": "t.mp4", **end})
+        assert not [v for n in g.values() for v in n["inputs"].values() if isinstance(v, list) and v[0] not in g]
+        t = {n["_meta"]["title"]: n["inputs"] for n in g.values()}
+        assert (t["VideoLatent"]["width"], t["VideoLatent"]["height"]) == (352, 640)
+        assert (t["ContextScale2"]["width"], t["ContextScale2"]["height"]) == (704, 1280)
+        assert t["AudioMask"]["audio_start_time"] == pytest.approx(25 / 24)
+        assert t["Noise"]["noise_seed"] == t["Noise2"]["noise_seed"] == 3
+        assert ("LastGuide2" in t) == bool(end)
+
+
+def test_ltx_sound_changes_over_quickly_and_stays_in_step(tmp_path):
+    def tone(name, frames, hz):
+        lt._ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=64x64:r=24", "-f", "lavfi", "-i",
+                    f"sine=frequency={hz}:sample_rate=48000", "-frames:v", str(frames), "-t", f"{frames / 24:.5f}",
+                    "-pix_fmt", "yuv420p", str(tmp_path / name)])
+        return tmp_path / name
+
+    files, frames = [tone("a.mp4", 73, 300), tone("b.mp4", 73, 900), tone("c.mp4", 73, 300)], [73, 73, 73]
+    args, info = lt.join_command(files, frames, 25, tmp_path / "o.mp4", sound_fade_s=0.04)
+    graph = args[args.index("-filter_complex") + 1]
+    assert graph.count("acrossfade=d=0.04000:c1=qsin:c2=qsin") == 2 and "xfade=transition=fade:duration=1.0" in graph
+    out = tmp_path / "joined.mp4"
+    lt.assemble(files, frames, 25, out, sound_fade_s=0.04)
+    assert lt.count_frames(out) == info["frames"] == 73 * 3 - 50
+    raw = subprocess.run([get_settings().ffmpeg_path(), "-v", "error", "-i", str(out), "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    pcm = [int.from_bytes(raw[i:i + 2], "little", signed=True) for i in range(0, len(raw), 2)]
+    assert len(pcm) / 8000 == pytest.approx(info["frames"] / 24, abs=0.06)
+
+    def hz(t0, t1):
+        w = pcm[int(t0 * 8000):int(t1 * 8000)]
+        return sum((a < 0) != (b < 0) for a, b in zip(w, w[1:])) / 2 / (t1 - t0)
+
+    # the first chunk's sound holds to the end of the shared frames (73/24 s), then the second's
+    assert hz(2.2, 2.9) == pytest.approx(300, abs=20) and hz(3.2, 4.8) == pytest.approx(900, abs=20)
+
+
+def test_a_drifted_tail_is_handed_on_in_the_first_chunks_colours(tmp_path):
+    def flat(name, luma):
+        lt._ffmpeg(["-f", "lavfi", "-i", f"color=c=gray:s=64x64:r=24:d=1,lutyuv=y={luma}", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-crf", "4", str(tmp_path / name)])
+        return tmp_path / name
+
+    a, b = flat("a.mp4", 120), flat("b.mp4", 114)
+    off = lt.next_offset((0.0, 0.0, 0.0), a, 24, b, 25)
+    assert off[0] == pytest.approx(6, abs=1)
+    tail = lt.extract_tail(b, 24, 9, tmp_path / "tail.mp4", colour=off)
+    assert lt.yuv_means(tail, 0, 9)[0] == pytest.approx(120, abs=1.5)
+
+
 # ------------------------------------------------------------------ API
 
 def _long_shot(client, project, fast_driver, duration=20, end=True):
@@ -133,7 +196,7 @@ def test_long_duration_validation_type_and_estimate(client, project):
     assert r.json()["shot_type"] == "long_take"
 
     est = client.get(f"/api/shots/{shot['id']}/estimate").json()
-    assert est["chunks"] == 16 and est["long_take"] and est["frames_total"] == frames_for(120, 24)
+    assert est["chunks"] == 17 and est["long_take"] and est["frames_total"] == frames_for(120, 24)
     assert est["est_gpu_s"] > 120 * 6 and est["est_wall_s"] >= est["est_gpu_s"]
     one = client.get(f"/api/shots/{shot['id']}/estimate?duration_s=10").json()
     assert one["chunks"] == 1 and not one["long_take"]
@@ -163,7 +226,7 @@ def test_beats_lock_rules(client, project, fake_llm, fast_driver):
     job = client.post(f"/api/shots/{shot['id']}/ai/beats").json()
     assert run_job(job["id"], fast_driver).status == "done"
     beats = client.get(f"/api/shots/{shot['id']}").json()["beats"]
-    assert len(beats) == 4 and beats[-1]["t_end"] == 30
+    assert len(beats) == 5 and beats[-1]["t_end"] == 30
     kept = [b for b in beats if b["locked"]]
     assert len(kept) == 1 and kept[0]["prompt"] == "She stops and kneels by the rope."
     # its midpoint (10 s of 20) rescales to 15 s of 30: the start of window 3
@@ -222,7 +285,7 @@ def test_long_take_renders_resumes_and_joins(client, project, fake_llm, fast_dri
     second = CountingDriver()
     worker.process_one(driver_factory=lambda: second)
     assert [c["idx"] for c in second.calls] == [1, 2]
-    assert second.calls[0]["context_frames"] == 9 and second.calls[0]["context_video"].endswith("_tail_0.mp4")
+    assert second.calls[0]["context_frames"] == 25 and second.calls[0]["context_video"].endswith("_tail_0.mp4")
     assert second.calls[1]["last_frame_id"]  # END guide only on the last chunk
     assert "AI beat 2" in second.calls[0]["prompt"]
 
@@ -250,16 +313,16 @@ def test_chunk_regenerate_cascades(client, project, fake_llm, fast_driver):
     assert client.post(f"/api/generations/{gen_id}/chunks/9/regenerate").status_code == 422
     r = client.post(f"/api/generations/{gen_id}/chunks/2/regenerate", json={"prompt": "A wave hits the bow."})
     assert r.status_code == 202, r.text
-    assert "redoing 2 of 4 chunks" in r.json()["message"]
+    assert "redoing 3 of 5 chunks" in r.json()["message"]
     drv = CountingDriver()
     done = run_job(r.json()["id"], lambda: drv)
     assert done.status == "done", done.error
-    assert [c["idx"] for c in drv.calls] == [2, 3]
+    assert [c["idx"] for c in drv.calls] == [2, 3, 4]
     assert drv.calls[0]["prompt"].startswith("A wave hits the bow.")
     with SessionLocal() as db:
         child = db.get(Generation, done.generation_id)
         assert child.parent_id == gen_id and child.status == "ready"
-        assert [c["status"] for c in child.params["chunks"]] == ["done"] * 4
+        assert [c["status"] for c in child.params["chunks"]] == ["done"] * 5
         assert child.params["rerolled_from"] == {"generation_id": gen_id, "chunk": 2}
         assert child.params["chunks"][0]["file"] != db.get(Generation, gen_id).params["chunks"][0]["file"]
         assert lt.count_frames(get_settings().data_dir / child.file_path) == frames_for(30, 24)

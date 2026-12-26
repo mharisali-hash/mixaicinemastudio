@@ -217,9 +217,9 @@ MODELS: dict[str, Model] = {m.id: m for m in (
           ("t2v", "i2v", "flf", "audio", "longtake"), "ltx23_i2v", extra={"longtake": "ltx23_extend"},
           max_duration_s=None, est_seconds=40, default=True, smooth_motion=True),
     Model("ltx23_hq", "video", "LTX-2.3 High quality", "HQ",
-          "Sharper, higher-resolution video with sound; slower, one shot up to about 10 s.",
-          ("t2v", "i2v", "flf", "audio"), "ltx23_two_stage", max_duration_s=SINGLE_PASS_S,
-          est_seconds=150, smooth_motion=True),
+          "Sharper, higher-resolution video with sound, long takes too; slower.",
+          ("t2v", "i2v", "flf", "audio", "longtake"), "ltx23_two_stage", extra={"longtake": "ltx23_extend_hq"},
+          max_duration_s=None, est_seconds=150, smooth_motion=True),
     Model("wan22_t2v", "video", "Wan 2.2 14B", "NEW",
           "Text to video, no sound, about 5 seconds. Strong motion.", ("t2v",), "wan22_t2v",
           max_duration_s=5.0, est_seconds=120),
@@ -797,22 +797,15 @@ def apply_image_choice(params: dict, settings: dict | None) -> dict:
 
 
 def apply_take_quality(params: dict, settings: dict | None, *, long_take: bool) -> dict:
-    """Render quality for a take. HQ and smooth motion are single-pass only: asked for explicitly on a
-    long take that's a 422, inherited from the project default it falls back with a note."""
+    """Render quality for a take. Smooth motion is single-pass only: asked for explicitly on a long take
+    that's a 422, inherited from the project default it's left out with a note."""
     settings = settings or {}
-    explicit_q = params.get("quality") is not None
     quality = params.get("quality") or settings.get("video_quality") or "standard"
     if quality not in QUALITIES:
         raise HTTPException(422, f"quality must be one of: {', '.join(QUALITIES)}")
     explicit_s = params.get("smooth_motion") is not None
     smooth = bool(params["smooth_motion"] if explicit_s else settings.get("smooth_motion"))
     notes = []
-    if long_take and quality == "hq":
-        if explicit_q:
-            raise HTTPException(422, f"High quality renders one pass of up to {SINGLE_PASS_S:.1f} s; this take is "
-                                     f"{float(params.get('duration_s') or 0):g} s. Use Standard, or shorten the shot.")
-        quality = "standard"
-        notes.append("long take rendered in Standard quality (High quality is single-pass only)")
     if long_take and smooth:
         if explicit_s:
             raise HTTPException(422, "Smooth motion works on single-pass takes only (up to "

@@ -1,0 +1,42 @@
+{
+  "name": "ltx23_extend_hq",
+  "family": "ltx-2.3",
+  "description": "LTX-2.3 high quality continuation chunk for long takes: ltx23_extend (the previous chunk's tail in the first latent frames, its sound carried on, optional END frame) in the two passes of ltx23_two_stage. The tail is laid in again at full size before the second pass, so the join keeps its detail. Sound is the first pass's, as in Lightricks' own chunked pipeline.",
+  "inputs": {
+    "prompt":        {"type": "str", "required": true, "targets": [["Positive", "text"]]},
+    "negative":      {"type": "str", "default": "blurry, low quality, still frame, frozen, watermark, overlay, titles, subtitles, scene cut, jump cut",
+                      "targets": [["Negative", "text"]]},
+    "context_video": {"type": "image", "required": true, "targets": [["ContextVideo", "video"]]},
+    "last_image":    {"type": "image", "required": false, "targets": [["LastImage", "image"]],
+                      "if_missing": {"drop": ["LastImage", "LastScale", "LastPre"],
+                                     "bypass": {"LastGuide": {"0": "positive", "1": "negative", "2": "latent"},
+                                                "LastGuide2": {"0": "positive", "1": "negative", "2": "latent"}}}},
+    "context_strength": {"type": "float", "default": 1.0, "targets": [["ContextFrames", "strength"], ["ContextFrames2", "strength"]]},
+    "width":         {"type": "int", "default": 1280, "multiple_of": 64,
+                      "targets": [["ContextScale2", "width"], ["LastScale", "width"]]},
+    "half_width":    {"type": "int", "default": 640, "multiple_of": 32,
+                      "targets": [["VideoLatent", "width"], ["ContextScale", "width"]]},
+    "height":        {"type": "int", "default": 704, "multiple_of": 64,
+                      "targets": [["ContextScale2", "height"], ["LastScale", "height"]]},
+    "half_height":   {"type": "int", "default": 352, "multiple_of": 32,
+                      "targets": [["VideoLatent", "height"], ["ContextScale", "height"]]},
+    "num_frames":    {"type": "int", "default": 193, "frames_8n1": true,
+                      "targets": [["VideoLatent", "length"]]},
+    "fps":           {"type": "float", "default": 24.0,
+                      "targets": [["Conditioning", "frame_rate"], ["AudioMask", "video_fps"], ["Save", "frame_rate"]]},
+    "duration_s":    {"type": "float", "default": 8.0,
+                      "targets": [["AudioMask", "video_end_time"], ["AudioMask", "audio_end_time"]]},
+    "context_s":     {"type": "float", "default": 0.375, "targets": [["AudioMask", "audio_start_time"]]},
+    "seed":          {"type": "int", "default": 0, "targets": [["Noise", "noise_seed"], ["Noise2", "noise_seed"]]},
+    "filename_prefix": {"type": "str", "default": "mixai/ltxhq_ext", "targets": [["Save", "filename_prefix"]]}
+  },
+  "outputs": {"video": {"node": "Save", "kind": "video"}},
+  "models": {
+    "checkpoints": ["ltx-2.3-22b-dev-fp8.safetensors"],
+    "text_encoders": ["gemma_3_12B_it_fp4_mixed.safetensors"],
+    "loras": ["ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors"],
+    "latent_upscale_models": ["ltx-2.3-spatial-upscaler-x2-1.1.safetensors"]
+  },
+  "lora": {"after": "DistillLoRA", "output": 0},
+  "progress_weights": {"Sampler": 8, "Sampler2": 8, "Checkpoint": 4, "TextEncoder": 3, "Upsample": 1, "Decode": 4, "Save": 1}
+}

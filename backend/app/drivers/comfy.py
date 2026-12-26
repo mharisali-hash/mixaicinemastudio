@@ -46,6 +46,7 @@ MAX_FRAMES = 257  # ~10.7 s at 24 fps; longer shots belong to the long-take temp
 ANGLES_LORA = "qwen-image-edit-2511-multiple-angles-lora.safetensors"
 
 TIMEOUTS = {"zimage_t2i": 900.0, "qwen_edit": 900.0, "ltx23_i2v": 3600.0, "ltx23_extend": 3600.0,
+            "ltx23_extend_hq": 5400.0,
             "upscale_seedvr2": 3600.0, "upscale_flashvsr": 3600.0, "upscale_esrgan": 1800.0,
             "photo_model_1x": 900.0, "photo_face_restore": 600.0, "photo_colourise": 600.0, "photo_supir": 1800.0,
             "photo_cutout_mask": 300.0, "photo_sam_mask": 300.0,
@@ -75,7 +76,7 @@ LORA_FAMILIES = {"zimage_t2i", "zimage_i2i", "qwen_edit", "ltx23_i2v", "ltx23_ex
 RESTORE_TEMPLATES = {"photo_model_1x", "photo_face_restore", "photo_colourise", "photo_supir", "photo_cutout_mask",
                      "photo_sam_mask", "image_upscale_seedvr2"}
 # graphs where LTX writes the audio itself (no speech track)
-NATIVE_AUDIO = {"ltx23_i2v", "ltx23_two_stage", "ltx23_extend", "minimax_h3"}
+NATIVE_AUDIO = {"ltx23_i2v", "ltx23_two_stage", "ltx23_extend", "ltx23_extend_hq", "minimax_h3"}
 IMAGE_UPSCALE_TEMPLATES = {"image_upscale_zimage", "image_upscale_seedvr2", "image_upscale_esrgan"}
 UPSCALE_TEMPLATES = {"upscale_seedvr2", "upscale_flashvsr", "upscale_esrgan"}
 
@@ -637,24 +638,28 @@ def clip_plan(prompt: str, params: dict, seed: int, lookup, negative: str, loras
 def chunk_plan(prompt: str, params: dict, seed: int, lookup, negative: str, loras) -> Plan:
     """One chunk of a long take (app.longtake). Chunk 0 is plain I2V from START; later chunks
     continue from the previous chunk's tail clip (extend) or restart from its last frame (i2v)."""
-    w, h = _size(params, VIDEO_SIZES["16:9"], 32)
+    hq = params.get("quality") == "hq"
+    w, h = _size(params, HQ_SIZES["16:9"] if hq else VIDEO_SIZES["16:9"], 64 if hq else 32)
     fps = float(params.get("fps") or 24)
     frames = min(int(params["num_frames"]), MAX_FRAMES)
     inputs: dict[str, Any] = {"prompt": prompt, "width": w, "height": h, "num_frames": frames, "fps": fps, "seed": seed}
+    if hq:
+        inputs.update(half_width=w // 2, half_height=h // 2)
+        loras = _family("ltx23_i2v", loras)
     if negative:
         inputs["negative"] = negative
     images: dict[str, Path | list[Path]] = {}
     last = params.get("last_frame_id")
     if last:
         images["last_image"] = lookup.generation_file(last)
-    sources = {"chunk": params.get("chunk_idx"), "last_frame_id": last}
+    sources = {"chunk": params.get("chunk_idx"), "last_frame_id": last, **({"quality": "hq"} if hq else {})}
 
     if params.get("context_video"):
         ctx_frames = int(params.get("context_frames") or 9)
         images["context_video"] = Path(params["context_video"])
         # the audio mask works in seconds over this chunk only, not the whole take
         inputs.update(duration_s=frames / fps, context_s=ctx_frames / fps)
-        return Plan("ltx23_extend", inputs, images, loras, "video", sources)
+        return Plan("ltx23_extend_hq" if hq else "ltx23_extend", inputs, images, loras, "video", sources)
 
     if params.get("first_image_path"):
         images["first_image"] = Path(params["first_image_path"])
@@ -664,7 +669,7 @@ def chunk_plan(prompt: str, params: dict, seed: int, lookup, negative: str, lora
     elif not params.get("text_start"):
         raise ComfyError("A take chunk needs the START frame, a context clip or a first image")
     # text_start: chunk 0 of a long Create Video clip without a start image is plain text to video
-    return Plan("ltx23_i2v", inputs, images, loras, "video", sources)
+    return Plan("ltx23_two_stage" if hq else "ltx23_i2v", inputs, images, loras, "video", sources)
 
 
 def upscale_plan(params: dict, seed: int) -> Plan:

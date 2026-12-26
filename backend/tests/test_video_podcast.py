@@ -275,8 +275,8 @@ def test_track_pieces_route_to_ia2v_then_ia2v_extend(tmp_path):
     assert p.images["guide_image"].name == "kf1.png" and p.images["speech_audio"] == speech
     assert p.inputs["audio_start_s"] == 9.625 and p.inputs["duration_s"] == 10.0  # (241 - 1) / 24
     assert (p.inputs["width"], p.inputs["latent_width"], p.inputs["single_stage"]) == (1280, 640, False)
-    # an ordinary long take's chunk is untouched
-    plain = {k: v for k, v in later.items() if k not in ("speech_audio",)}
+    # without a voice it is an ordinary long take's chunk
+    plain = {k: v for k, v in later.items() if k not in ("speech_audio", "quality")}
     assert plan_generation("take_chunk", "x", plain, 3, _Lookup(tmp_path)).template == "ltx23_extend"
 
 

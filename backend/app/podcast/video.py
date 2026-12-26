@@ -70,6 +70,7 @@ TAKE_OVERHEAD_S = 8.0
 IA2V_FACTOR = 1.15
 QUALITY_FACTOR = {"draft": 1.0, "final": 2.5}  # 720p and a second pass against the 480p single pass
 PIECE_S = 10.0  # about the most LTX-2.3 does at 720p in one pass on the 20 GB cards
+CONTEXT_FRAMES = 9  # a longer hand-over would re-plan, and so re-render, every finished track
 SEGMENT_MAX_S = vplan.SEGMENT_MAX_S
 GUIDE_STRENGTH = 0.2  # enough to hold the face over a long take without freezing the pose
 
@@ -563,7 +564,7 @@ def cuts_of(vp: VideoPodcast) -> list[dict]:
 def pieces_for(track: dict) -> list[dict]:
     if track["kind"] != "host":
         return [{"idx": 0, "frames": min(frames_for(track["duration"], 24.0), MAX_FRAMES)}]
-    return longtake.plan_chunks(track["duration"], chunk_s=PIECE_S, overlap=longtake.context_frames("extend"))
+    return longtake.plan_chunks(track["duration"], chunk_s=PIECE_S, overlap=CONTEXT_FRAMES)
 
 
 def _finish(plan: dict) -> dict:
@@ -894,7 +895,7 @@ def enqueue_track(db: Session, vp: VideoPodcast, ep: PodcastEpisode, track: dict
             # given, so the long-take runner doesn't ask the LLM for beats
             c["prompt"] = piece_prompt(db, vp, ep, track, inp.timeline, c)
         params = {**common, "num_frames": frames_for(dur, 24.0), "longtake": True, "continuity": "extend",
-                  "context_frames": longtake.context_frames("extend"), "chunks": chunks,
+                  "context_frames": CONTEXT_FRAMES, "chunks": chunks,
                   "assembly": {"status": "pending"}, "lipsync": True, "speech_audio": str(audio),
                   "guide_strength": GUIDE_STRENGTH}
     if quality == "final":
@@ -937,7 +938,7 @@ def progress(g: Generation | None) -> dict | None:
 def estimate(db: Session, vp: VideoPodcast, ep: PodcastEpisode, quality: str,
              track_ids: list[str] | None = None) -> dict:
     todo = targets(db, vp, ep, quality, track_ids)
-    measured = longtake.measured_rate(db, vp.workspace_id)
+    measured = longtake.measured_rate(db, vp.workspace_id, quality=None)
     gpu = generated = 0.0
     pieces = 0
     for t in todo:

@@ -99,7 +99,7 @@ def make_video(body: VideoGenerateIn, db: Session, cur: CurrentUser, extra: dict
     top = get_settings().longtake_max_s
     if body.duration_s > top:
         raise HTTPException(422, f"duration_s must be at most {top:g} seconds")
-    engine = {"ltx23_distilled": "ltx", "minimax_h3": "h3"}.get(m.id)
+    engine = {"ltx23_distilled": "ltx", "ltx23_hq": "ltx", "minimax_h3": "h3"}.get(m.id)
     long_take = engine is not None and longtake.is_long(body.duration_s, engine)
     if long_take and body.smooth_motion:
         raise HTTPException(422, f"Smooth motion works on clips up to {mc.SINGLE_PASS_S:.1f} s; "

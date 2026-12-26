@@ -433,6 +433,10 @@ def prepare_shot_generation(db: Session, shot: Shot, kind: str, prompt: str, par
             for k in ("longtake", "chunks", "assembly", "continuity", "context_frames", "longtake_stats"):
                 params.pop(k, None)
         models_catalog.apply_take_quality(params, project.settings, long_take=long)
+        if long and params.get("engine") != "h3":
+            # every chunk renders at the take's own size, so it has to be the quality's (a re-render may
+            # arrive with the other one's)
+            params["width"], params["height"] = longtake.take_size(params["aspect_ratio"], params["quality"])
         from app import shot_speech
 
         # the shot's lines in its characters' voices (contract v26); the worker speaks them before the take

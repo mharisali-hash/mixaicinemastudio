@@ -61,3 +61,14 @@ Takes of **any length the user picks** (presets 10 / 20 / 30 / 60 / 90 / 120 s, 
 - **Beats:** beats run back to back, each from its chunk's start to the next chunk's start. PATCH `beats` locks every beat whose prompt changed. A duration change sets `stale:true` on each beat. A rewrite keeps locked beats, placed by their rescaled midpoint. If the LLM is unavailable during a render, every chunk uses the take prompt.
 - **Chunk re-roll** creates a **new take version** (`parent_id` = the old take). Chunks before idx are reused (hard-linked or copied). Response: `202 Job`, whose message says how many chunks will be redone. `409` if the take isn't a long take or is still rendering. `422` for a bad idx.
 - **Estimate:** the response also has `duration_s`, `long_take`, `method` and `rate_gpu_s_per_output_s`. The rate comes from the measured history when there is any.
+
+## High quality long takes and steadier joins (26 Dec 2026)
+
+- `quality: hq` (and the model `ltx23_hq`) now works at any length up to `LONGTAKE_MAX_S`. Every piece renders in two
+  passes at the HQ size (`ltx23_two_stage`, then `ltx23_extend_hq`). It used to answer 422, or fall back to Standard
+  with a `quality_note`. Smooth motion is still for single-pass clips only.
+- LTX pieces share 25 frames instead of 9 (`CHUNK_CARRY_FRAMES`; `CHUNK_CONTEXT_FRAMES` is no longer read), so a take
+  can have a piece more than before. Finished takes and podcast tracks keep the number they were made with.
+- Each hand-over is brought back to the first piece's colours before the next piece starts from it.
+- The picture fades over the shared frames. LTX sound changes over in 40 ms at their end; H3 joins are unchanged.
+- `GET /shots/{id}/estimate` follows the project's `video_quality`.

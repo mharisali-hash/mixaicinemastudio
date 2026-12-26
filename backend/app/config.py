@@ -102,7 +102,9 @@ class Settings(BaseSettings):
     longtake_max_s: float = 300.0
     chunk_s: float = 8.0
     chunk_overlap_s: float = 1.0
-    chunk_context_frames: int = 9
+    # frames of the piece before that each long-take piece starts from. Lightricks' chunked pipeline carries 25;
+    # the old CHUNK_CONTEXT_FRAMES (9) gave too little motion to carry on from and is no longer read
+    chunk_carry_frames: int = 25
     longtake_method: str = "extend"  # extend | i2v
 
     # Quick Create autopilot (contract v4)

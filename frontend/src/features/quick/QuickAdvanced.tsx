@@ -40,7 +40,7 @@ export function QuickAdvanced({ form, onChange }: { form: QuickForm; onChange: (
             />
             <p className="text-small text-studio-muted">
               {form.videoQuality === 'hq'
-                ? 'Sharper, higher resolution and slower. Long takes still render in Standard.'
+                ? 'Sharper, higher resolution, long takes too. Slower.'
                 : 'LTX-2.3 with sound. The fastest way to a finished film.'}
             </p>
           </>

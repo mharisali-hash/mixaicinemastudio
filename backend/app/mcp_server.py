@@ -478,7 +478,7 @@ def generate_video(
     audio_id: Annotated[str | None, Field(description="MiniMax H3: a speech or song (media_id or generation_id) "
                                                       "to lip-sync to; the clip runs as long as it, up to 15 s")]
     = None,
-    quality: Annotated[Literal["standard", "hq"] | None, Field(description="hq is slower")] = None,
+    quality: Annotated[Literal["standard", "hq"] | None, Field(description="hq is sharper and slower, at any length")] = None,
     model: Annotated[Literal["ltx23_distilled", "ltx23_hq", "wan22_t2v", "minimax_h3"] | None,
                      Field(description="Empty: the server's default, LTX-2.3. "
                                        "minimax_h3 is the best quality with sound, longer than 10 s in "

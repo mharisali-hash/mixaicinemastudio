@@ -7,7 +7,7 @@ import { useRenderOptions, type LipsyncEngine, type RenderQuality } from './rend
 
 const OPTIONS: { value: RenderQuality; title: string; hint: string }[] = [
   { value: 'standard', title: 'Standard', hint: 'LTX-2.3. Faster, with sound; works for long takes.' },
-  { value: 'hq', title: 'High quality', hint: 'Two-stage LTX-2.3 at a higher resolution. Slower. Single-chunk shots only.' },
+  { value: 'hq', title: 'High quality', hint: 'Two-stage LTX-2.3 at a higher resolution, for long takes too. Slower.' },
 ]
 
 const LIPSYNC: { value: LipsyncEngine; title: string; hint: string }[] = [

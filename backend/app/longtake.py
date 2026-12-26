@@ -41,6 +41,10 @@ MAX_FADE_S = 2.0
 # contract figure: ~6 GPU-s per output second, plus a model (re)load when something else ran in between
 GPU_S_PER_OUTPUT_S = 6.0
 MODEL_LOAD_S = 120.0
+# the sound changes over this quickly at an LTX join, at the end of the shared frames, as Lightricks' own pipeline
+# does: two versions of one voice blended for a whole second sound like an echo
+LTX_SOUND_FADE_S = 0.04
+HQ_GPU_S_PER_OUTPUT_S = 30.0  # the catalog's 150 s for a 5 s clip, until some long HQ takes have run
 # colour drift correction limits (8-bit code values), so a bad measurement can't wreck a chunk
 MAX_LUMA_SHIFT = 12.0
 MAX_CHROMA_SHIFT = 6.0
@@ -75,11 +79,17 @@ def method() -> str:
     return m if m in ("extend", "i2v") else "extend"
 
 
+def take_size(aspect: str, quality: str | None) -> tuple[int, int]:
+    from app.drivers.comfy import HQ_SIZES
+
+    return HQ_SIZES.get(aspect, HQ_SIZES["16:9"]) if quality == "hq" else sb.draft_size(aspect)
+
+
 def context_frames(how: str | None = None) -> int:
     # the i2v fallback restarts from the previous chunk's last frame: one shared frame, nothing to fade over
     if (how or method()) == "i2v":
         return 1
-    return snap_8n1(max(1, get_settings().chunk_context_frames))
+    return snap_8n1(max(1, get_settings().chunk_carry_frames))
 
 
 def plan_chunks(duration_s: float, *, fps: float = FPS, chunk_s: float | None = None,
@@ -121,8 +131,9 @@ def fade_seconds(overlap_frames: int, shortest_s: float, fps: float = FPS) -> fl
 
 
 # TODO: measure from warm chunks only; chunk 0 often pays the model load that estimate() adds separately
-def measured_rate(db: Session, workspace_id: str | None = None, engine: str = "ltx") -> float | None:
-    """GPU seconds per output second from recent finished long takes, if there are any."""
+def measured_rate(db: Session, workspace_id: str | None = None, engine: str = "ltx",
+                  quality: str | None = "standard") -> float | None:
+    """GPU seconds per output second from recent finished long takes of this quality (None: any), if there are any."""
     q = (select(Generation.params)
          .where(Generation.kind == "take", Generation.status.in_(("ready", "approved")))
          .order_by(Generation.created_at.desc()).limit(40))
@@ -130,7 +141,8 @@ def measured_rate(db: Session, workspace_id: str | None = None, engine: str = "l
         q = q.where(Generation.workspace_id == workspace_id)
     rates = [p["longtake_stats"]["gpu_per_output_s"] for p in db.scalars(q).all()
              if isinstance(p, dict) and (p.get("longtake_stats") or {}).get("gpu_per_output_s")
-             and (p.get("engine") or "ltx") == engine]
+             and (p.get("engine") or "ltx") == engine
+             and (engine == "h3" or quality is None or (p.get("quality") == "hq") == (quality == "hq"))]
     rates = rates[:10]
     return sum(rates) / len(rates) if rates else None
 
@@ -151,12 +163,13 @@ def h3_chunks(duration_s: float, overlap: int = H3_CONTEXT_FRAMES) -> list[dict]
     return chunks
 
 
-def estimate(duration_s: float, rate: float | None = None, engine: str | None = None) -> dict:
+def estimate(duration_s: float, rate: float | None = None, engine: str | None = None,
+             quality: str | None = None) -> dict:
     h3 = engine_of(engine) == "h3"
     chunks = h3_chunks(duration_s) if h3 else plan_chunks(duration_s)
     frames_total = frames_for(float(duration_s), FPS)
     generated = sum(c["frames"] for c in chunks)
-    rate = rate or (H3_GPU_S_PER_OUTPUT_S if h3 else GPU_S_PER_OUTPUT_S)
+    rate = rate or (H3_GPU_S_PER_OUTPUT_S if h3 else HQ_GPU_S_PER_OUTPUT_S if quality == "hq" else GPU_S_PER_OUTPUT_S)
     gpu = generated / FPS * rate + MODEL_LOAD_S
     # wall adds uploads/downloads per chunk and the join (re-encode runs at several x realtime)
     wall = gpu + 4.0 * len(chunks) + frames_total / FPS * 0.3
@@ -370,10 +383,12 @@ def count_frames(path: Path) -> int:
     return found[-1] if found else 0
 
 
-def extract_tail(src: Path, frames_in_src: int, n: int, dest: Path, fps: float = FPS) -> Path:
-    """The last n frames (+ their audio) as a small near-lossless clip for VHS_LoadVideo."""
+def extract_tail(src: Path, frames_in_src: int, n: int, dest: Path, fps: float = FPS,
+                 colour: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> Path:
+    """The last n frames (+ their audio) as a small near-lossless clip for VHS_LoadVideo, brought back to
+    chunk 0's colours."""
     start = max(0, frames_in_src - n)
-    args = ["-i", str(src), "-vf", f"select=gte(n\\,{start}),setpts=PTS-STARTPTS", "-fps_mode", "passthrough",
+    args = ["-i", str(src), "-vf", f"select=gte(n\\,{start}),setpts=PTS-STARTPTS{_lut(colour)}", "-fps_mode", "passthrough",
             "-frames:v", str(n), "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p"]
     if has_audio(src):
         args += ["-af", f"atrim=start={start / fps:.5f}:end={(start + n) / fps:.5f},asetpts=PTS-STARTPTS",
@@ -407,26 +422,24 @@ def yuv_means(path: Path, first: int, count: int) -> tuple[float, float, float]:
     return tuple(s / (n * plane) for s in sums)  # type: ignore[return-value]
 
 
-# TODO: apply the running offset when extracting each tail too; the live 60 s take drifted ~1 luma level
-# darker per chunk, which this corrects at the join but which still compounds inside generation
-def colour_offsets(files: list[Path], frames: list[int], overlap: int) -> list[tuple[float, float, float]]:
-    """Drift correction chained back to chunk 0: the frames two chunks share show the same
-    moment, so any difference in their means is drift, not content."""
-    out = [(0.0, 0.0, 0.0)]
+def next_offset(prev: tuple[float, float, float], before: Path, before_frames: int, after: Path,
+                overlap: int) -> tuple[float, float, float]:
+    """What brings `after` back to chunk 0's colours, given what `before` needed. The frames two chunks
+    share show the same moment, so any difference in their means is drift, not content."""
     n = max(1, min(overlap, 9))
+    try:
+        tail, head = yuv_means(before, before_frames - n, n), yuv_means(after, 0, n)
+    except (LongTakeError, subprocess.SubprocessError) as e:
+        log.warning("colour match skipped for %s: %s", after.name, e)
+        return prev
+    caps = (MAX_LUMA_SHIFT, MAX_CHROMA_SHIFT, MAX_CHROMA_SHIFT)
+    return tuple(max(-c, min(c, p + t - h)) for c, p, t, h in zip(caps, prev, tail, head))  # type: ignore[return-value]
+
+
+def colour_offsets(files: list[Path], frames: list[int], overlap: int) -> list[tuple[float, float, float]]:
+    out = [(0.0, 0.0, 0.0)]
     for k in range(1, len(files)):
-        try:
-            tail = yuv_means(files[k - 1], frames[k - 1] - n, n)
-            head = yuv_means(files[k], 0, n)
-        except (LongTakeError, subprocess.SubprocessError) as e:
-            log.warning("colour match skipped for chunk %d: %s", k, e)
-            out.append(out[-1])
-            continue
-        prev = out[-1]
-        y, u, v = (prev[i] + tail[i] - head[i] for i in range(3))
-        out.append((max(-MAX_LUMA_SHIFT, min(MAX_LUMA_SHIFT, y)),
-                    max(-MAX_CHROMA_SHIFT, min(MAX_CHROMA_SHIFT, u)),
-                    max(-MAX_CHROMA_SHIFT, min(MAX_CHROMA_SHIFT, v))))
+        out.append(next_offset(out[-1], files[k - 1], frames[k - 1], files[k], overlap))
     return out
 
 
@@ -439,12 +452,13 @@ def _lut(off: tuple[float, float, float]) -> str:
 
 def join_command(files: list[Path], frames: list[int], overlap: int, out: Path, *, audio: list[bool] | None = None,
                  offsets: list[tuple[float, float, float]] | None = None, crossfade: bool = True,
-                 fps: float = FPS) -> tuple[list[str], dict]:
+                 fps: float = FPS, sound_fade_s: float | None = None) -> tuple[list[str], dict]:
     """ffmpeg args (without the binary) that join chunks into one h264/AAC mp4.
 
     Chunk k>0 repeats the last `overlap` frames of chunk k-1. With a fade of F frames the
     first overlap-F of them are dropped and the remaining F are crossfaded (video xfade +
-    triangular acrossfade), so the result has exactly sum(frames) - overlap*(n-1) frames."""
+    triangular acrossfade), so the result has exactly sum(frames) - overlap*(n-1) frames. With
+    sound_fade_s the earlier chunk's sound plays through the shared frames and changes over at their end."""
     n = len(files)
     audio = audio if audio is not None else [True] * n
     offsets = offsets or [(0.0, 0.0, 0.0)] * n
@@ -469,9 +483,11 @@ def join_command(files: list[Path], frames: list[int], overlap: int, out: Path, 
         # trim and reset timestamps before fps=: xfade refuses inputs whose frame rate setpts has blanked
         parts.append(f"[{k}:v]trim=start_frame={drop}:end_frame={frames[k]},setpts=PTS-STARTPTS,fps={fps:g},"
                      f"format=yuv420p{_lut(offsets[k])}[v{k}]")
+        quick = min(sound_fade_s, fades[k] / fps) if sound_fade_s and fades[k] else None
+        a_start = overlap / fps - quick if quick else drop / fps
         src = f"{silent_idx[k]}:a" if k in silent_idx else f"{k}:a"
         parts.append(f"[{src}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,"
-                     f"atrim=start={drop / fps:.5f}:end={frames[k] / fps:.5f},asetpts=PTS-STARTPTS[a{k}]")
+                     f"atrim=start={a_start:.5f}:end={frames[k] / fps:.5f},asetpts=PTS-STARTPTS[a{k}]")
     vcur, acur = "v0", "a0"
     length = frames[0]
     for k in range(1, n):
@@ -480,7 +496,8 @@ def join_command(files: list[Path], frames: list[int], overlap: int, out: Path, 
         if fades[k]:
             d = fades[k] / fps
             parts.append(f"[{vcur}][v{k}]xfade=transition=fade:duration={d:.5f}:offset={(length - fades[k]) / fps:.5f}[{vo}]")
-            parts.append(f"[{acur}][a{k}]acrossfade=d={d:.5f}:c1=tri:c2=tri[{ao}]")
+            sd, curve = (min(sound_fade_s, d), "qsin") if sound_fade_s else (d, "tri")
+            parts.append(f"[{acur}][a{k}]acrossfade=d={sd:.5f}:c1={curve}:c2={curve}[{ao}]")
             length += kept - fades[k]
         else:
             parts.append(f"[{vcur}][{acur}][v{k}][a{k}]concat=n=2:v=1:a=1[{vo}][{ao}]")
@@ -493,7 +510,8 @@ def join_command(files: list[Path], frames: list[int], overlap: int, out: Path, 
     return args, {"fade_frames": fades[1:], "frames": length, "crossfade": crossfade}
 
 
-def assemble(files: list[Path], frames: list[int], overlap: int, out: Path, tick=None) -> dict:
+def assemble(files: list[Path], frames: list[int], overlap: int, out: Path, tick=None,
+             sound_fade_s: float | None = None) -> dict:
     audio = [has_audio(f) for f in files]
     offsets = colour_offsets(files, frames, overlap) if len(files) > 1 else None
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -503,7 +521,8 @@ def assemble(files: list[Path], frames: list[int], overlap: int, out: Path, tick
         _ffmpeg(args, tick=tick)
     else:
         try:
-            args, info = join_command(files, frames, overlap, tmp, audio=audio, offsets=offsets)
+            args, info = join_command(files, frames, overlap, tmp, audio=audio, offsets=offsets,
+                                      sound_fade_s=sound_fade_s)
             _ffmpeg(args, tick=tick)
         except LongTakeError as e:
             # same fallback as the Reel: a hard join beats no take at all
@@ -614,8 +633,15 @@ def run_take(ctx, gen: Generation, driver) -> dict:
     gpu_this_run = 0.0
     t_run = time.monotonic()
 
+    # each tail is handed on in chunk 0's colours: a 60 s take came out ~1 luma level darker per chunk when
+    # the drift was only corrected at the join
+    colour = (0.0, 0.0, 0.0)
     for c in chunks:
         k = c["idx"]
+        if k > 1 and how != "i2v":
+            a, b = chunks[k - 2], chunks[k - 1]
+            colour = next_offset(colour, get_settings().data_dir / a["file"], a["frames"],
+                                 get_settings().data_dir / b["file"], overlap)
         if _chunk_ok(c):
             continue
         out_path = folder / f"chunk_{k}.mp4"
@@ -625,6 +651,7 @@ def run_take(ctx, gen: Generation, driver) -> dict:
             "aspect_ratio": params.get("aspect_ratio"), "generation_id": f"{gen.id}_c{k}",
             "project_id": gen.project_id, "target_type": gen.target_type, "target_id": gen.target_id,
             "loras": params.get("loras"), "negative": params.get("negative"),
+            "quality": params.get("quality"),
         }
         if params.get("engine") == "h3":
             cparams["engine"] = "h3"
@@ -642,13 +669,14 @@ def run_take(ctx, gen: Generation, driver) -> dict:
                 cparams["first_image_path"] = str(extract_last_frame(prev_file, prev["frames"], folder / f"last_{k - 1}.png"))
             else:
                 # unique per take/chunk: the upload lands in a shared ComfyUI input folder
-                tail = extract_tail(prev_file, prev["frames"], overlap, folder / f"{gen.id[:8]}_tail_{k - 1}.mp4", fps)
+                tail = extract_tail(prev_file, prev["frames"], overlap, folder / f"{gen.id[:8]}_tail_{k - 1}.mp4", fps,
+                                    colour)
                 cparams.update(context_video=str(tail), context_frames=overlap)
         if params.get("speech_audio"):
             # a lip-synced camera track (AI video podcast): each piece hears its own window of the track audio,
             # context frames included, and later pieces are pulled back towards the angle keyframe
             cparams.update(speech_audio=params["speech_audio"], audio_start_s=round(c["start_frame"] / fps, 4),
-                           quality=params.get("quality"), guide_strength=params.get("guide_strength"))
+                           guide_strength=params.get("guide_strength"))
             if k:
                 cparams["guide_frame_id"] = params.get("first_frame_id")
         seed = int(c.get("seed") or (gen.seed + 7919 * k) % (2**31 - 1))
@@ -696,6 +724,7 @@ def run_take(ctx, gen: Generation, driver) -> dict:
     files = [get_settings().data_dir / c["file"] for c in chunks]
     t_join = time.monotonic()
     info = assemble(files, [c["frames"] for c in chunks], overlap, final,
+                    sound_fade_s=None if params.get("engine") == "h3" else LTX_SOUND_FADE_S,
                     tick=lambda: ctx.progress(0.95, f"Joining {n} chunks · {int(time.monotonic() - t_join)} s"))
     info["join_seconds"] = round(time.monotonic() - t_join, 1)
     total_gpu = sum(float(c.get("gpu_seconds") or 0) for c in chunks)

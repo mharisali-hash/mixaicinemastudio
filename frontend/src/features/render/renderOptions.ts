@@ -6,7 +6,6 @@ import type { ModelInfo } from '@/lib/types'
 export type RenderQuality = 'standard' | 'hq'
 export type LipsyncEngine = 'ltx' | 'wan_s2v' | 'h3'
 
-export const HQ_LONG_TAKE_REASON = 'High quality renders single-chunk shots only, so long takes use Standard.'
 export const SMOOTH_LONG_TAKE_REASON = 'Smooth motion works on single-chunk shots only, so it is skipped for long takes.'
 
 export function smoothState(m: ModelInfo | undefined) {
@@ -16,7 +15,7 @@ export function smoothState(m: ModelInfo | undefined) {
 
 /**
  * Render quality and smooth motion are project settings (video_quality, smooth_motion), so every take,
- * scene render and Quick batch picks them up; the server falls back to Standard for long takes.
+ * scene render and Quick batch picks them up; the server leaves smooth motion out of long takes.
  */
 export function useRenderOptions(projectId: string) {
   const { models } = useModels('video')

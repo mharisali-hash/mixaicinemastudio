@@ -137,7 +137,7 @@ describe('Render stage', () => {
       },
     })
     expect(screen.getByRole('radio', { name: 'High quality' })).toBeChecked()
-    expect(screen.getByRole('note')).toHaveTextContent('High quality renders single-chunk shots only, so long takes use Standard.')
+    expect(screen.queryByText(/long takes use Standard/)).not.toBeInTheDocument()
   })
 
   it('shows High quality disabled with the reason when it is not installed, and hides the bar on an older server', () => {
