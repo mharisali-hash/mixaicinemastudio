@@ -140,6 +140,15 @@ def test_idea_to_finished_book(client, writer):
     assert Image.open(io.BytesIO(z.read("02.jpg"))).size == lo.size_px("a5")
 
 
+def test_empty_scenes_are_drawn_before_the_people(client, writer):
+    make(client)
+    with SessionLocal() as db:
+        jobs = db.query(Job).join(Generation, Job.generation_id == Generation.id).filter(
+            Generation.target_type == svc.PANEL).order_by(Job.created_at).all()
+        people = [bool(db.get(Generation, j.generation_id).params.get("reference_ids")) for j in jobs]
+    assert people == [False] * 3 + [True] * 7
+
+
 def test_a_long_book_is_written_in_batches(client, writer):
     c = make(client, pages=8)
     assert c["status"] == "done" and len(c["pages"]) == 8

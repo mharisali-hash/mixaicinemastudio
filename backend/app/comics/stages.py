@@ -141,6 +141,12 @@ class Run(StageRun):
         pages = copy.deepcopy(c.pages)
         total = sum(len(p["panels"]) for p in pages)
         ready, waits, by_page = 0, [], []
+        # empty scenes first, straight after the characters: they use the same model, and in page order each one made
+        # the GPU swap models twice, 2-6 minutes each time (26 Dec, a third of a 47-panel book's pictures)
+        for p in pages:
+            for q in p["panels"]:
+                if not q.get("gen") and not q.get("tries") and art.is_empty_scene(c, q):
+                    q.update(gen=art.panel_request(db, self.job, c, p, q).id, tries=1, heads=None, error=None)
         for p in pages:
             mine = []
             for q in p["panels"]:

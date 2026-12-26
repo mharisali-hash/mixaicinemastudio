@@ -73,6 +73,16 @@ def cast_request(db, job: Job, c: Comic, member: dict) -> Generation:
     return _queue(db, job, c, svc.CAST, member["id"], prompt, params)
 
 
+def _drawn_cast(c: Comic, panel: dict) -> list[dict]:
+    cast = [m for m in (c.story or {}).get("cast") or [] if m["id"] in panel["cast"]][:MAX_IN_PANEL]
+    return [m for m in cast if m.get("gen")]
+
+
+def is_empty_scene(c: Comic, panel: dict) -> bool:
+    """Drawn from words by the picture model; every other panel goes to the edit model."""
+    return not panel.get("change") and not _drawn_cast(c, panel)
+
+
 def panel_request(db, job: Job, c: Comic, page: dict, panel: dict) -> Generation:
     story = c.story or {}
     box = svc.panel_box(c, page, panel)
@@ -85,7 +95,7 @@ def panel_request(db, job: Job, c: Comic, page: dict, panel: dict) -> Generation
                   f"faces and clothes, the place, the framing and the drawing style ({style_of(c)}). {NO_WORDS}")
         return _queue(db, job, c, svc.PANEL, panel["id"], prompt, params)
     cast = [m for m in story.get("cast") or [] if m["id"] in panel["cast"]][:MAX_IN_PANEL]
-    who = [m for m in cast if m.get("gen")]
+    who = _drawn_cast(c, panel)
     sides = panel.get("sides") or {}
     stand = " ".join(f"{m['name']} is {PLACE.get(sides.get(m['id']), 'in the scene')}." for m in cast) if len(cast) > 1 else ""
     looks = " ".join(f"{m['name']}: {m['look']}" for m in cast)
