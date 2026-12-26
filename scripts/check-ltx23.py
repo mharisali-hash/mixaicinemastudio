@@ -7,12 +7,14 @@ Run as the user that owns ComfyUI (gpu), from the app folder:
     python3 scripts/check-ltx23.py download --dry-run   # the two add-ons (3.5 GB) and what is missing
     python3 scripts/check-ltx23.py download             # needs a Hugging Face read token, see below
     python3 scripts/check-ltx23.py quality [--first a.png]   # one clip five ways, same seed; needs no download
+    python3 scripts/check-ltx23.py length [--seconds 10,15,20] [--prompt "..."]   # how long one piece can be
     python3 scripts/check-ltx23.py retake [--video a.mp4] [--from 2 --to 3.5] [--prompt "..."]
     python3 scripts/check-ltx23.py people [--pics a.png,b.png] [--prompt "..."]   # same person, new scene
     python3 scripts/check-ltx23.py dub [--video a.mp4] [--lang Spanish --says "..."]
 
 Run `quality` first: without --video / --pics the other trials use the clip it made. Clips land in
 ComfyUI/output/mixai/ltx23_trial. Each trial prints wall time and peak VRAM; paste that back.
+`length` stops at the first piece that fails. Give it `--url` with the video card's ComfyUI.
 `--only name,name` limits quality to some variants, `--seconds` and `--seed` apply to it too.
 
 The add-ons are gated: accept the terms on their Hugging Face pages, then `export HF_TOKEN=...` in the shell
@@ -25,6 +27,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +45,7 @@ ADDONS = [("Lightricks/LTX-2.3-22b-IC-LoRA-Ingredients", INGREDIENTS),
 FOLDER = "mixai/ltx23_trial"
 FPS = 24
 NODES = {"quality": ["LTXVImgToVideoInplace", "LTXVLatentUpsampler", "VHS_VideoCombine"],
+         "length": ["VHS_VideoCombine"],
          "retake": ["LTXVAudioVideoMask", "VHS_LoadVideo"],
          "people": ["LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "RepeatImageBatch"],
          "dub": ["LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVSetAudioRefTokens"]}
@@ -49,6 +54,12 @@ SCENE = ("Realistic live-action shot. A woman in her thirties with shoulder-leng
          "jacket stands at a street food stall at dusk, facing the camera. She lifts a cup of tea, looks up, smiles "
          "and says in a warm, clear voice: \"This is the best tea in the whole city.\" Steam drifts past her face, "
          "people walk by behind her, a kettle hisses softly. The camera pushes in slowly.")
+TALK = ("Realistic live-action shot. Medium two-shot at a small table in a warm tea shop in the evening. An old woman "
+        "with grey hair and a green cardigan sits on the left and a young man in a grey jacket sits on the right. "
+        "He says: \"I finally opened the letter.\" She leans in and asks: \"What did your father say?\" "
+        "He looks at his cup and says: \"He says, come home.\" She smiles and says: \"Then why are you still here?\" "
+        "He laughs softly and says: \"I wanted one last cup with you.\" Both stay seated at the table. The camera is "
+        "still, natural expressions, clear voices, quiet cups and rain on the window, no music.")
 RETAKE = ("Realistic live-action shot. The same woman in the mustard yellow jacket at the food stall turns her head "
           "to look at the street on her left, then turns back to the camera. Steam, soft street sounds.")
 PEOPLE = ("The same woman from the reference sheet walks slowly along a quiet beach in the morning, wind moving her "
@@ -307,6 +318,44 @@ def quality(url: str, args: list[str]) -> int:
     return 0 if all(r["ok"] for _, r in rows) else 1
 
 
+def ram_free() -> int:
+    """MiB the system could still hand out."""
+    line = next(x for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable"))
+    return int(line.split()[1]) // 1024
+
+
+def length(url: str, args: list[str]) -> int:
+    """The same talk as one piece at each length. The app cuts at 257 frames, a limit of ours and not the model's."""
+    need(url, "length")
+    prompt, seed = opt(args, "--prompt", TALK), int(opt(args, "--seed", "4242"))
+    rows = []
+    for secs in sorted(float(x) for x in opt(args, "--seconds", "10,15,20").split(",")):
+        frames = frames_in(secs + 0.05, 721)
+        low, stop = [ram_free()], threading.Event()
+
+        def watch(low=low, stop=stop):
+            while not stop.wait(1):
+                low[0] = min(low[0], ram_free())
+        threading.Thread(target=watch, daemon=True).start()
+        try:
+            res = go(url, f"One piece of {(frames - 1) / FPS:g} s ({frames} frames, 832x480)",
+                     app_graph("ltx23_i2v", prompt, 832, 480, frames, seed, None, f"length_{secs:g}s"))
+        except OSError as e:
+            # an out-of-memory kill takes ComfyUI with it
+            print(f"ComfyUI stopped answering: {e}")
+            res = {"ok": False, "took": 0.0, "peak": [], "clip": None}
+        stop.set()
+        rows.append((secs, res, low[0]))
+        if not res["ok"]:
+            break
+        time.sleep(2)
+    print("\nSummary (times include any wait behind the app's own jobs; the first clip also loads the model)")
+    for secs, res, low_mib in rows:
+        print(f"  {secs:4g} s  {'ok' if res['ok'] else 'FAILED':<7} {res['took']:6.0f} s  peak {res['peak']} MiB  "
+              f"least free RAM {low_mib} MiB  {res['clip'] or ''}")
+    return 0 if all(res["ok"] for _, res, _ in rows) else 1
+
+
 def picture_size(path: str) -> tuple[int, int, float]:
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                           "-of", "csv=p=0", path], capture_output=True, text=True, check=True).stdout
@@ -453,7 +502,7 @@ def download(args: list[str]) -> int:
 
 def main() -> int:
     args = sys.argv[1:]
-    trials = {"quality": quality, "retake": retake, "people": people, "dub": dub}
+    trials = {"quality": quality, "length": length, "retake": retake, "people": people, "dub": dub}
     if args and args[0] == "check":
         return check()
     if args and args[0] == "download":
