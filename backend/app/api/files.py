@@ -1,5 +1,5 @@
 """Signed download links (app.file_links). No session or token: the signature is the permission."""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,25 @@ def signed_download(signed: str, db: Session = Depends(get_db)):
     name = reel.download_name(db.get(Project, g.project_id) if g.project_id else None, g)
     release(db)
     return FileResponse(path, media_type=g.media_type or None, filename=name,
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/files/comic/{signed}")
+def signed_comic_file(signed: str, db: Session = Depends(get_db)):
+    from app.comics import service as comics
+    from app.models import Comic
+
+    found = file_links.read_comic(signed)
+    c = db.get(Comic, found[0]) if found else None
+    if c is None or c.workspace_id != found[1] or found[2] not in ("read", "booklet", "zip"):
+        raise HTTPException(404, "This link has expired or the file is gone")
+    if found[2] == "zip":
+        return Response(comics.zip_bytes(db, c), media_type="application/zip",
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
+                                 "Content-Disposition": 'attachment; filename="comic.zip"'})
+    path = comics.pdf_file(db, c, found[2])
+    release(db)
+    return FileResponse(path, media_type="application/pdf", filename=path.name,
                         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 

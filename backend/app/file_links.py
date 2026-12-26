@@ -36,6 +36,21 @@ def url_for(g: Generation, origin: str) -> str:
     return f"{origin.rstrip('/')}/api/files/{sign(g)}"
 
 
+def comic_url(comic_id: str, workspace_id: str, which: str, origin: str) -> str:
+    signed = _serializer().dumps({"c": comic_id, "w": workspace_id, "f": which})
+    return f"{origin.rstrip('/')}/api/files/comic/{signed}"
+
+
+def read_comic(signed: str) -> tuple[str, str, str] | None:
+    try:
+        data = _serializer().loads(signed, max_age=TTL_S)
+    except (BadSignature, SignatureExpired):
+        return None
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ("c", "w", "f")):
+        return None
+    return data["c"], data["w"], data["f"]
+
+
 # story books keep their pages' files beside the job, not in the Library, so their links name the job and file
 def story_url(job_id: str, workspace_id: str, name: str, origin: str) -> str:
     signed = _serializer().dumps({"j": job_id, "w": workspace_id, "n": name})

@@ -76,7 +76,9 @@ TOOL_FEATURE: dict[str, str] = {
     "render_podcast": "podcast", "make_ad_campaign": "ads", "make_print_design": "print",
     "get_print_design": "print", "print_other_size": "print", "make_poetry_short": "poetry",
     "continue_poetry_short": "poetry", "get_poetry_short": "poetry", "make_presenter_video": "presenter",
-    "get_presenter_video": "presenter", "list_presenter_videos": "presenter",
+    "get_presenter_video": "presenter", "list_presenter_videos": "presenter", "make_comic": "image",
+    "get_comic": "image", "edit_comic_panel": "image",
+    "list_comics": "image", "edit_comic": "image", "continue_comic": "image",
 }
 
 
@@ -1061,6 +1063,119 @@ def get_presenter_video(ctx: Context, presenter_id: str) -> dict:
                 # stages alone can't show a cancelled or queued run; the job can
                 "job": _job(out["job"]) if out["job"] else None,
                 "outputs": out["outputs"]}
+
+
+@tool("generate", title="Make a comic")
+def make_comic(
+    ctx: Context,
+    idea: Annotated[str, Field(max_length=PROMPT_MAX, description="What happens in it (or give script)")] = "",
+    script: Annotated[str, Field(max_length=12000, description="Your own script; its dialogue is kept")] = "",
+    pages: Annotated[int, Field(ge=1, le=24, description="The whole book, cover included")] = 4,
+    language: Annotated[str, Field(max_length=12, description="en, ur, ar, ur-latn (Roman Urdu), ...")] = "en",
+    style: Literal["hero", "manga", "clear", "kids", "water", "noir", "retro", "cartoon"] = "hero",
+    size: Literal["a5", "a4", "us", "square"] = "a5",
+    title: Annotated[str, Field(max_length=120)] = "",
+    author: Annotated[str, Field(max_length=80, description="Printed on the cover")] = "",
+    cover: bool = True,
+    character_ids: Annotated[list[str] | None, Field(max_length=4, description="Characters to star in it")] = None,
+) -> dict:
+    """A comic book from one idea: story, characters, panels, lettered pages and PDFs, straight through. Allow about
+    two minutes a page. Follow it with get_comic."""
+    from app.api.comics import CreateIn, create_comic
+
+    with acting(ctx, "generate") as (db, cur):
+        out = create_comic(CreateIn(idea=idea, script=script, pages=pages, language=language, style=style, size=size,
+                                    title=title, author=author, cover=cover, character_ids=character_ids or []),
+                           db=db, cur=cur)
+        return {"comic_id": out["id"], "job_id": (out["job"] or {}).get("id"),
+                "next": "get_comic until status is done; it then has the PDF links"}
+
+
+@tool("read", title="Get a comic")
+def get_comic(ctx: Context, comic_id: str) -> dict:
+    """A comic's progress, its pages with every panel's words, and links to the finished files: a PDF to read, a
+    PDF to print and fold as a booklet, and a ZIP of the pages."""
+    from app.api.comics import get_comic as fetch
+
+    with acting(ctx, "read") as (db, cur):
+        out = fetch(comic_id, db=db, cur=cur)
+        origin = _origin(ctx)
+        return {"comic_id": out["id"], "title": out["title"], "status": out["status"],
+                "stages": {s["key"]: s["status"] for s in out["stages"]},
+                "detail": next((s["detail"] for s in out["stages"] if s.get("detail")), None),
+                "message": (out["job"] or {}).get("message"),
+                "cast": [{"id": m["id"], "name": m["name"]} for m in out["cast"]],
+                "pages": [{"page": p["n"], "id": p["id"], "kind": p["kind"], "media_id": p["media_id"],
+                           "layout": p["layout"], "layouts": p["layouts"],
+                           "panels": [{"id": q["id"], "scene": q["scene"], "error": q["error"],
+                                       "lines": [{k: ln[k] for k in ("id", "kind", "who", "name", "text")}
+                                                 for ln in q["lines"]]} for q in p["panels"]]} for p in out["pages"]],
+                "downloads": {w: file_links.comic_url(out["id"], cur.workspace_id, w, origin)
+                              for w in ("read", "booklet", "zip") if out["files"][w]}}
+
+
+@tool("read", title="List comics")
+def list_comics(ctx: Context) -> dict:
+    """The workspace's comics, newest first, with their ids for get_comic."""
+    from app.api.comics import list_comics as fetch
+
+    with acting(ctx, "read") as (db, cur):
+        return {"result": [{"comic_id": c["id"], **{k: c[k] for k in ("title", "language", "status", "pages", "style")},
+                            "updated_at": jsonable_encoder(c["updated_at"])} for c in fetch(db=db, cur=cur)]}
+
+
+@tool("generate", title="Change a comic's cover or layout")
+def edit_comic(
+    ctx: Context, comic_id: str,
+    title: Annotated[str | None, Field(min_length=1, max_length=120)] = None,
+    author: Annotated[str | None, Field(max_length=80, description="Printed on the cover")] = None,
+    page_id: Annotated[str | None, Field(description="With layout: the page to rearrange")] = None,
+    layout: Annotated[str | None, Field(max_length=8, description="One of the page's layouts from get_comic")] = None,
+) -> dict:
+    """Change a finished comic's title or author, or one page's panel layout. Nothing is drawn again."""
+    from app.api.comics import ComicPatch, PagePatch, patch_comic, patch_page
+
+    with acting(ctx, "generate") as (db, cur):
+        if bool(page_id) != bool(layout) or (title is None and author is None and not page_id):
+            raise ToolError("Give title or author, or page_id together with layout")
+        if title is not None or author is not None:
+            out = patch_comic(comic_id, ComicPatch(title=title, author=author), db=db, cur=cur)
+        if page_id:
+            out = patch_page(comic_id, page_id, PagePatch(layout=layout), db=db, cur=cur)
+        return {"comic_id": comic_id, "title": out["title"], "status": out["status"], "next": "get_comic"}
+
+
+@tool("generate", title="Carry on a comic")
+def continue_comic(ctx: Context, comic_id: str) -> dict:
+    """Carry on with a comic that stopped or was cancelled, or draw its missing panels. What is finished is kept."""
+    from app.api.comics import continue_comic as go
+
+    with acting(ctx, "generate") as (db, cur):
+        return {"comic_id": comic_id, **_job(go(comic_id, db=db, cur=cur))}
+
+
+@tool("generate", title="Change a comic panel")
+def edit_comic_panel(
+    ctx: Context, comic_id: str, panel_id: str,
+    lines: Annotated[list[dict] | None, Field(max_length=5, description="All of the panel's lines in reading order: "
+                                              "{id?, kind: speech|thought|shout|caption|sfx, who?, text}")] = None,
+    scene: Annotated[str | None, Field(max_length=600, description="Draw it again from this description")] = None,
+    change: Annotated[str | None, Field(max_length=600, description="Or change this in the picture there is")] = None,
+    redraw: Annotated[bool, Field(description="Draw it again as it is described")] = False,
+) -> dict:
+    """Change one panel of a finished comic: its words (nothing is drawn again), or its picture. Ids come from
+    get_comic."""
+    from app.api.comics import PanelPatch, RedrawIn, patch_panel, redraw_panel
+
+    with acting(ctx, "generate") as (db, cur):
+        if lines is None and not (scene or change or redraw):
+            raise ToolError("Give lines, scene, change or redraw")
+        out = None
+        if lines is not None:
+            out = patch_panel(comic_id, panel_id, PanelPatch(lines=lines), db=db, cur=cur)
+        if scene or change or redraw:
+            out = redraw_panel(comic_id, panel_id, RedrawIn(scene=scene, change=change), db=db, cur=cur)
+        return {"comic_id": comic_id, "status": out["status"], "next": "get_comic"}
 
 
 @tool("generate", title="Carry on a Poetry Short")

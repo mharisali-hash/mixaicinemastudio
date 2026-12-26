@@ -1278,7 +1278,7 @@ def wake_parent(db: Session, job: Job) -> None:
 def cancel_children(db: Session, job: Job) -> None:
     """API cancel of an autopilot: its queued children go too, running ones are flagged for the worker."""
     r = job.result or {}
-    ids = list(r.get("waiting_on") or [])
+    ids = list(r.get("waiting_on") or []) + list(r.get("children") or [])
     if r.get("inline_job_id"):
         ids.append(r["inline_job_id"])
     if not ids:

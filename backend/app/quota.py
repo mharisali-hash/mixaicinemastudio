@@ -175,7 +175,7 @@ def check_minutes(db: Session, user: User, lim: Limits, now: datetime) -> None:
 
 # ---------------------------------------------------------------- features and models
 
-_PREFIX_FEATURE = (("ad_", "ads"), ("poetry_", "poetry"), ("podcast_", "podcast"), ("video_podcast", "podcast"),
+_PREFIX_FEATURE = (("ad_", "ads"), ("poetry_", "poetry"), ("comic_", "image"), ("podcast_", "podcast"), ("video_podcast", "podcast"),
                    ("dub_", "dub"), ("story_", "stories"), ("character_", "character"),
                    ("ai_character", "character"), ("autopilot", "video"), ("reel_", "video"),
                    ("upscale", "video"), ("presenter", "presenter"),

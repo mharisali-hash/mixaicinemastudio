@@ -91,6 +91,8 @@ def readable(g: Generation) -> bool:
 
 
 class Run:
+    service = svc  # app.comics runs its own stages through this loop
+
     def __init__(self, ctx):
         self.ctx, self.db, self.job = ctx, ctx.db, ctx.job
         p = self.job.payload or {}
@@ -105,17 +107,17 @@ class Run:
 
     @property
     def st(self) -> dict:
-        return svc.settings_of(self.ps)
+        return self.service.settings_of(self.ps)
 
     # ---- state
     def keys(self) -> tuple[str, ...]:
-        return svc.STAGE_KEYS if self.mode == "continue" else ("render",)
+        return self.service.STAGE_KEYS if self.mode == "continue" else ("render",)
 
     def rec(self) -> dict:
-        return svc.stage(self.ps, self.current)
+        return self.service.stage(self.ps, self.current)
 
     def put(self, rec: dict) -> None:
-        svc.put_stage(self.ps, self.current, rec)
+        self.service.put_stage(self.ps, self.current, rec)
 
     def save(self) -> None:
         self.r["stage"] = self.current
@@ -127,7 +129,7 @@ class Run:
             self.message = message
         keys = self.keys()
         i = keys.index(self.current) if self.current in keys else 0
-        label = dict(svc.STAGES).get(self.current or "", "")
+        label = dict(self.service.STAGES).get(self.current or "", "")
         self.save()
         self.ctx.progress((i + max(0.0, min(1.0, frac))) / len(keys),
                           f"{label}: {self.message}" if label and self.message else self.message or label)
@@ -169,7 +171,7 @@ class Run:
                        detail=out.detail if isinstance(out, Skip) else rec.get("detail"))
             self.put(rec)
             self.tick(1.0, "")
-        nxt = next((k for k in svc.STAGE_KEYS if not svc.done(self.ps, k)), None)
+        nxt = next((k for k in self.service.STAGE_KEYS if not self.service.done(self.ps, k)), None)
         self.ps.stage = nxt or "done"
         self.r["waiting_on"] = []
         self.save()
@@ -206,7 +208,7 @@ class Run:
                 if self.other_work_queued():
                     break
         self.db.commit()
-        raise _w().JobDeferred(f"{dict(svc.STAGES)[self.current]}: {w.message}", priority=WAIT_PRIORITY)
+        raise _w().JobDeferred(f"{dict(self.service.STAGES)[self.current]}: {w.message}", priority=WAIT_PRIORITY)
 
     # ---------------------------------------------------------------- poem
     def stage_poem(self, reviewed: bool):

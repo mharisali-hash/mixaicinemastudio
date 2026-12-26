@@ -43,11 +43,12 @@ def srgb_icc() -> bytes | None:
 class Page:
     w_pt: float
     h_pt: float
-    jpeg: bytes
+    jpeg: bytes | None  # None: a page with no picture
     img_px: tuple[int, int]
     place: tuple[float, float, float, float]  # x, y, w, h in points, origin bottom left
     boxes: dict | None = None  # TrimBox / BleedBox: (x0, y0, x1, y1) points
     ops: str = ""  # extra content drawn over the artwork (crop marks, slug text)
+    more: list | None = None  # further pictures on the same page, each (jpeg, img_px, place)
 
 
 class _Pdf:
@@ -101,14 +102,19 @@ def write_pdf(pages: list[Page], title: str = "") -> bytes:
     font = pdf.add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
     kids = []
     for i, p in enumerate(pages):
-        im = pdf.stream(f"/Type /XObject /Subtype /Image /Width {p.img_px[0]} /Height {p.img_px[1]} "
-                        f"/ColorSpace {cs} /BitsPerComponent 8 /Filter /DCTDecode", p.jpeg)
-        x, y, w, h = p.place
-        content = f"q {_n(w)} 0 0 {_n(h)} {_n(x)} {_n(y)} cm /Im{i} Do Q\n{p.ops}".encode("cp1252", "replace")
+        names, content = "", ""
+        pictures = ([(p.jpeg, p.img_px, p.place)] if p.jpeg is not None else []) + (p.more or [])
+        for j, (data, px, (x, y, w, h)) in enumerate(pictures):
+            im = pdf.stream(f"/Type /XObject /Subtype /Image /Width {px[0]} /Height {px[1]} "
+                            f"/ColorSpace {cs} /BitsPerComponent 8 /Filter /DCTDecode", data)
+            name = f"/Im{i}" if j == 0 else f"/Im{i}_{j}"
+            names += f"{name} {im} 0 R "
+            content += f"q {_n(w)} 0 0 {_n(h)} {_n(x)} {_n(y)} cm {name} Do Q\n"
+        content = (content + p.ops).encode("cp1252", "replace")
         cn = pdf.stream("", content)
         boxes = "".join(f" /{k} [{' '.join(_n(v) for v in b)}]" for k, b in (p.boxes or {}).items())
         kids.append(pdf.add(f"<< /Type /Page /Parent {pages_n} 0 R /MediaBox [0 0 {_n(p.w_pt)} {_n(p.h_pt)}]{boxes} "
-                            f"/Resources << /XObject << /Im{i} {im} 0 R >> /Font << /F1 {font} 0 R >> >> "
+                            f"/Resources << /XObject << {names}>> /Font << /F1 {font} 0 R >> >> "
                             f"/Contents {cn} 0 R >>".encode()))
     pdf.put(pages_n, f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>".encode())
     pdf.put(catalog, f"<< /Type /Catalog /Pages {pages_n} 0 R >>".encode())
