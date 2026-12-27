@@ -154,14 +154,38 @@ class QuickOutline(BaseModel):
     title: str = ""
     title_local: str = ""  # contract v4a: the title in the film's language, for the opening card
     logline: str
+    look: str = ""  # the drawing style the client asked for, when they named one
     characters: list[P.OutlineCharacter] = []
     scenes: list[P.OutlineScene] = Field(min_length=1)
+
+
+class QuickCast(BaseModel):
+    characters: list[P.OutlineCharacter] = []
 
 
 NO_DIALOGUE = ("Nobody speaks on screen and there is no voice-over: tell it through action, images and ambient "
                "sound only. Write no character cues and no dialogue lines.")
 NO_EXTRAS = ("Only the cast above speaks. Anyone else (passers-by, a crowd, a waiter) stays in the background "
              "and never has a line.")
+
+
+KEEP_SCRIPT = ("When the client's words already are a script or a shot list, follow it: the same events in the same "
+               "order, their lengths in proportion, and every quoted line word for word. A part they marked as "
+               "having no speech stays silent, and a character they said only makes sounds never gets words.")
+
+
+def client_words(text: str) -> str:
+    """The brief, cut to what fits the writer's context beside its answer; Urdu and Arabic take more tokens."""
+    return text.strip()[:4000 if aerab.has_script(text) else 9000]
+
+
+def cast_messages(brief: str, plans: list) -> list[dict]:
+    story = "\n".join(f"{k}. {pl.logline}" for k, pl in enumerate(plans, 1))
+    return [{"role": "system", "content": P.DIRECTOR_SYSTEM}, {"role": "user", "content": (
+        f"The film, in the client's own words:\n{client_words(brief)}\n\nIts scenes:\n{story}\n\n"
+        "List everyone who acts in this film as characters: name plus a few words on their role. Count people, "
+        "animals, robots and creatures; leave out crowds, places and things. Give an empty list only when the "
+        "film has nobody in it.")}]
 
 
 def outline_messages(project: Project, style: str, dialogue: bool, duration_s: float, brand: str = "",
@@ -185,12 +209,13 @@ def outline_messages(project: Project, style: str, dialogue: bool, duration_s: f
     titled = ("title (a short film title, at most six words)" if not title
               else f"title (the film is called \"{title}\"; give that)")
     user = (
-        f"The idea, in the client's own words:\n{project.brief.strip()[:3000]}\n\n"
+        f"The idea, in the client's own words:\n{client_words(project.brief)}\n\n"
         + (f"The same idea, expanded (the client's words come first):\n{expanded.strip()[:3000]}\n\n"
            if expanded else "") +
         f"Make it {STYLE_PRESETS[style][1]}. Total running time: {duration_s:g} seconds, so plan {count} whose "
-        f"duration_s add up to {duration_s:g}.\n{talk}\n{shape}\n"
-        f"Give: {titled}, logline (one sentence), {who}, and for each scene: heading (a slug line "
+        f"duration_s add up to {duration_s:g}.\n{talk}\n{shape}\n{KEEP_SCRIPT}\n"
+        f"Give: {titled}, logline (one sentence), look (one sentence on the drawing or filming style, only if the "
+        f"client described one, else empty), {who}, and for each scene: heading (a slug line "
         "like EXT. HARBOUR - NIGHT), logline, purpose, time_of_day (one of: " + ", ".join(P.TIMES) + "), mood "
         "(2-4 words), duration_s and characters (names exactly as in the cast)."
     )
@@ -215,6 +240,7 @@ def draft_messages(project, chars, scenes, idx: int, plan: dict, dialogue: bool,
     msgs[1]["content"] += (f"\n\nThe scene runs about {seconds:g} seconds on screen and is covered by "
                            f"{'many shots' if many_shots else 'a few shots'}, so give it enough action and "
                            "dialogue to fill that time.")
+    msgs[1]["content"] += "\n" + KEEP_SCRIPT
     if not dialogue:
         msgs[1]["content"] += "\n" + NO_DIALOGUE
     else:
@@ -842,6 +868,11 @@ class Autopilot:
                     f"\n\nYour last outline had {len(out.scenes)} scenes. It must have exactly {want}.")}]
             _lo, hi = scene_range(total)
             plans = out.scenes[:want or hi]
+            if not cast and not out.characters:
+                out.characters = self.find_cast(plans)
+            if out.look.strip():
+                # the preset says "clean simple shapes"; a client who asked for voxels gets voxels in every frame
+                project.style_bible = P.clean_line(out.look)[:400]
             durations = fit_durations([pl.duration_s for pl in plans], total, many_shots=self.many_shots)
             if self.p.get("title_auto", True) and out.title.strip():
                 project.title = P.clean_line(out.title)[:300]
@@ -908,6 +939,19 @@ class Autopilot:
             o["timed"] = True
         project.updated_at = utcnow()
         return None
+
+    def find_cast(self, plans: list) -> list[P.OutlineCharacter]:
+        """The cast of an outline that came without one. A film with no cast has no dialogue, no voices and no
+        reference pictures, so it is asked for by itself before that is believed."""
+        try:
+            got = self.llm("Finding the cast", "reasoning", cast_messages(self.project.brief, plans),
+                           schema=QuickCast, temperature=0.2, max_tokens=1500).data.characters
+        except LLMError as e:
+            raise StageFailed(f"The AI writer isn't available: {e}") from e
+        if got:
+            return got[:8]
+        names = dict.fromkeys(n.strip() for pl in plans for n in pl.characters if n.strip())
+        return [P.OutlineCharacter(name=n) for n in list(names)[:8]]
 
     def write_scene(self, scenes: list[Scene], k: int, plan: dict, seconds: float, dialogue: bool,
                     note: str = "") -> str:

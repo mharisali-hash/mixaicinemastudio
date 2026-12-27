@@ -10,7 +10,7 @@ from app import vision
 from app.config import get_settings
 from app.db import SessionLocal
 from app.llm import chat_sync, set_transport
-from app.models import Character, Generation, Job, Scene, Shot
+from app.models import Character, Generation, Job, Project, Scene, Shot
 from app.services import generation_file
 from app.worker import JobContext, process_one
 
@@ -56,6 +56,7 @@ class Brain:
         answer = {
             "QuickOutline": lambda: json.dumps(outline(self.scenes)),
             "CastLooks": lambda: json.dumps({"characters": [{"name": "Mara", "description": "Woman, 60s, grey braid"}]}),
+            "QuickCast": lambda: json.dumps({"characters": getattr(self, "cast", [])}),
             "LocationList": lambda: json.dumps({"locations": [{"name": "Lighthouse", "description": "White tower",
                                                                "time_of_day_variants": ["dusk"], "scenes": [1]}]}),
             "SceneFrames": lambda: json.dumps({"shot_type": "wide", "description": "Mara lights the lamp",
@@ -166,6 +167,30 @@ def test_sixty_seconds_is_at_most_three_scenes(client, brain, fast_driver):
         scenes = db.scalars(select(Scene).where(Scene.project_id == out["project"]["id"])).all()
         assert 1 <= len(scenes) <= 3
         assert sum(job.result["outline"]["durations"].values()) == pytest.approx(60)
+
+
+@pytest.mark.parametrize("answer", [[{"name": "Mara", "role": "keeper"}], []])
+def test_an_outline_without_a_cast_still_gets_one(client, brain, fast_driver, monkeypatch, answer):
+    full = outline
+    monkeypatch.setitem(globals(), "outline", lambda scenes: {**full(scenes), "characters": [], "look": "Voxel art."})
+    b = brain()
+    b.cast = answer
+    out = create(client)
+    process_one(driver_factory=fast_driver)
+    assert b.seen.count("QuickCast") == 1
+    with SessionLocal() as db:
+        pid = out["project"]["id"]
+        # asked for by itself; when even that is empty, the names in the scenes are the cast
+        assert [c.name for c in db.scalars(select(Character).where(Character.project_id == pid))] == ["Mara"]
+        assert db.get(Project, pid).style_bible == "Voxel art."
+
+
+def test_a_long_script_reaches_the_planner():
+    class P:
+        brief = "Shot one. " * 800 + 'Leo says: "The Power Cube is real, Bit!"'
+
+    text = ap_mod.outline_messages(P(), "animated", True, 300)[1]["content"]
+    assert "The Power Cube is real, Bit!" in text and "word for word" in text
 
 
 def test_no_dialogue_prompt_and_sizing():
