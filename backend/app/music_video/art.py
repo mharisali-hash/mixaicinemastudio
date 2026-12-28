@@ -152,6 +152,11 @@ def clip_frames(shot: dict, tail: int = 0) -> int:
     return max(MIN_FRAMES, min(MAX_FRAMES, n))
 
 
+# measured on the first two videos: shots that closed in on a face or circled lost up to 80% of their detail by the cut
+STEADY = ("The camera holds still, at the same distance from first to last. Faces stay evenly lit and everything stays in "
+          "crisp focus.")
+
+
 def clip_request(db, job: Job, mv: MusicVideo, shot: dict, tail: int = 0) -> Generation:
     st = svc.settings_of(mv)
     names = {m["id"]: m["name"] for m in mv.story["cast"]}
@@ -168,10 +173,13 @@ def clip_request(db, job: Job, mv: MusicVideo, shot: dict, tail: int = 0) -> Gen
                       lipsync_engine="ltx")
         people = " and ".join(who)
         ask = (f"{people} {'sing' if len(who) > 1 else 'sings'} the song with feeling, the mouth{'s' if len(who) > 1 else ''} moving "
-               f"with every word, eyes alive, natural breathing. {shot['action']}. One continuous shot, smooth slow camera.")
+               f"with every word, eyes alive, natural breathing. {acted(shot)}. One continuous shot. {STEADY}")
     else:
         quiet = "Nobody speaks, lips closed. " if who else ""
-        ask = f"{shot['scene']}. {shot['action']}. {quiet}One continuous shot, smooth natural movement, slow camera."
+        if who:
+            ask = f"{shot['scene'].strip(' .')}. {acted(shot)}. {quiet}One continuous shot, smooth natural movement. {STEADY}"
+        else:
+            ask = f"{shot['scene'].strip(' .')}. {shot['action'].strip(' .')}. One continuous shot, slow camera, everything in crisp focus."
     return _queue(db, job, mv, svc.SHOT, shot["id"], "video", ask, params)
 
 

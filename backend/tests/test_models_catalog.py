@@ -303,6 +303,9 @@ def test_videos_generate_validation(client):
     assert bad.status_code == 422 and "up to 5.0 s" in bad.json()["detail"]
     long = client.post("/api/videos/generate", json={"prompt": "a fox", "model": "ltx23_hq", "duration_s": 20})
     assert long.status_code == 202, long.text
+    for pick in ({}, {"model": "ltx23_distilled"}):
+        hq = client.post("/api/videos/generate", json={"prompt": "a fox", "quality": "hq", **pick}).json()
+        assert hq["model_resolved"] == "ltx23_hq" and hq["width"] == 1280
     bad = client.post("/api/videos/generate", json={"prompt": "a fox", "model": "wan22_t2v", "smooth_motion": True})
     assert bad.status_code == 422 and "Smooth motion" in bad.json()["detail"]
     bad = client.post("/api/videos/generate", json={"prompt": "a fox", "duration_s": 30, "smooth_motion": True})

@@ -276,8 +276,8 @@ def shots_messages(st: dict, song: dict, story: dict, shots: list[dict], first: 
 - scene: 20 to 40 words in English: the first moment of the shot as a photograph. Where they stand, what they do, where they
   look, their expression, the light. Show what the words of that moment mean, as a picture and not literally word for word.
   Only the people named for the shot, by name. No written words, no phones with text.
-- action: 10 to 25 words: what moves during the shot, one simple thing that can happen in its few seconds, and one slow
-  camera move. Never a fade, a cut or a change of place.
+- action: 10 to 25 words: what moves during the shot, one simple thing that can happen in its few seconds. People stay
+  about as far from us as they start; nobody walks up to us. No camera moves, fades, cuts or change of place.
 Nobody sings in a shot that doesn't say so: they act, look, move or dance.
 A shot where somebody sings: they face the camera with the whole face clear and close, and nothing covers the mouth.
 A shot of two together: say what they do WITH each other, touching or looking at one another.""")
@@ -286,11 +286,11 @@ A shot of two together: say what they do WITH each other, touching or looking at
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-TOGETHER = (("{a} and {b} walk side by side, close, smiling at each other", "they walk slowly towards us as the camera drifts back"),
-            ("{a} and {b} face each other and laugh, hands joined", "they turn gently in a slow circle, the camera moves around them"),
-            ("{a} looks back and holds out a hand to {b}", "{b} takes the hand and they walk on together, the camera follows"))
-ALONE = (("{a} stands still and looks into the distance, thoughtful", "a breeze moves the hair and clothes, the camera slowly comes closer"),
-         ("{a} walks slowly through the place, touching what is near", "slow steps, the camera moves alongside"))
+TOGETHER = (("{a} and {b} walk side by side, close, smiling at each other", "they stroll slowly from one side to the other"),
+            ("{a} and {b} face each other and laugh, hands joined", "they turn gently in a slow circle"),
+            ("{a} looks back and holds out a hand to {b}", "{b} takes the hand and they stand close together"))
+ALONE = (("{a} stands still and looks into the distance, thoughtful", "a breeze moves the hair and clothes"),
+         ("{a} walks slowly through the place, touching what is near", "slow steps from one side to the other"))
 
 
 def plain_shot(shot: dict, names: dict[str, str], n: int) -> tuple[str, str]:
@@ -298,7 +298,7 @@ def plain_shot(shot: dict, names: dict[str, str], n: int) -> tuple[str, str]:
     who = [names[i] for i in shot["people"]]
     if shot["kind"] == "sing":
         return (f"{' and '.join(who)} {'sing' if len(who) > 1 else 'sings'} with feeling, facing the camera",
-                "small natural movements with the music, the camera slowly comes closer")
+                "small natural movements with the music")
     if len(who) == 2:
         scene, action = TOGETHER[n % len(TOGETHER)]
         return scene.format(a=who[0], b=who[1]), action.format(a=who[0], b=who[1])

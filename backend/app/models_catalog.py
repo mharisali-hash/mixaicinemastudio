@@ -476,6 +476,10 @@ def choose(model_id: str | None, type_: str, prompt: str = "", *, allowed: Calla
         m, why = resolve_auto(type_, prompt, allowed=allowed, **kw)
         return m, {"model_requested": AUTO, "model_resolved": m.id, "model_auto_reason": why}
     m = get(model_id, type_)
+    # High quality is a model of its own here; a plain LTX pick used to drop the request without a word
+    if m.id == "ltx23_distilled" and kw.get("quality") == "hq" and (allowed is None or allowed("ltx23_hq")) \
+            and _usable("ltx23_hq"):
+        m = get("ltx23_hq", type_)
     return m, {"model_resolved": m.id}
 
 

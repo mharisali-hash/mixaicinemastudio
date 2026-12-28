@@ -323,6 +323,20 @@ def test_pictures_are_looked_at_once_all_are_drawn(client, writer, monkeypatch):
     assert drawing and not any(drawing)
 
 
+def test_a_shot_with_people_in_it_keeps_the_camera_still(monkeypatch):
+    asked = []
+    monkeypatch.setattr(art, "_queue", lambda *a: asked.append(a[6]))
+    monkeypatch.setattr(art.listen, "paths", lambda mv: ("song.mp3", "voice.wav"))
+    mv = MusicVideo(settings={}, story={"cast": [{"id": "z", "name": "Zoya"}]})
+    shot = {"id": "s", "start": 0, "end": 96, "picture": "p", "scene": "Zoya by the window.", "people": ["z"],
+            "action": "Zoya smiles as the camera zooms in on her face."}
+    for kind in ("sing", "story"):
+        art.clip_request(None, None, mv, {**shot, "kind": kind})
+        assert "zoom" not in asked[-1] and art.STEADY in asked[-1] and ".." not in asked[-1]
+    art.clip_request(None, None, mv, {**shot, "kind": "place", "people": [], "scene": "Rain", "action": "The camera glides on"})
+    assert "camera glides" in asked[-1] and art.STEADY not in asked[-1]
+
+
 def test_a_still_is_asked_for_the_movement_not_the_camera():
     shot = {"action": "Zoya takes a slow step forward; the camera tracks her sideways.", "scene": "Zoya in the cafe."}
     assert art.acted(shot) == "Zoya takes a slow step forward"

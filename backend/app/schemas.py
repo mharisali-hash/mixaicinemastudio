@@ -1091,7 +1091,7 @@ class VideoGenerateIn(BaseModel):
     brand_kit_id: str | None = None  # contract v7
     magic_prompt: MagicMode | None = Field(None, description=_MAGIC)
     prompt_enhanced: bool = False
-    quality: Literal["standard", "hq"] | None = Field(None, description="Only read when model is auto")
+    quality: Literal["standard", "hq"] | None = Field(None, description="hq: LTX-2.3 in High quality, sharper and slower")
     # polish P2
     camera: Camera | None = Field(None, description="Shot size, angle and move, written into the motion prompt")
     folder_id: str | None = Field(None, description=_FOLDER)
