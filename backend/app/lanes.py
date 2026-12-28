@@ -27,8 +27,9 @@ MODEL_KINDS = frozenset({"model3d"})
 GPU_LANES = ("image", "video")
 # stills that only exist inside a video: storyboard / autopilot shots, a film's locations, Presenter and
 # Poetry scene frames. Both ComfyUIs read the same model folder, so the video GPU can draw them and the
-# image GPU stays free for people's own pictures (owner's call, 10 Nov)
-VIDEO_TARGETS = frozenset({"shot", "location", "presenter_scene", "poetry_scene"})
+# image GPU stays free for people's own pictures (owner's call, 10 Nov). A music video's too
+VIDEO_TARGETS = frozenset({"shot", "location", "presenter_scene", "poetry_scene", "music_performer",
+                           "music_shot"})
 VIDEO_FRAME_KINDS = frozenset({"keyframe_start", "keyframe_end", "keyframe_mid"})
 # admin bulk runs borrow an idle video GPU (app.bulk.run._video_free)
 # TODO: the same for people's own image batches, and video work borrowing an idle image GPU
@@ -38,7 +39,7 @@ VIDEO_JOB_TYPES = frozenset({"upscale"})
 # a story's narration (contract v28) speaks and checks the whole book in one job; a Poetry Short's line
 # timing (contract v33) splits the vocals off its song and listens to them
 AUDIO_JOB_TYPES = frozenset({"voice_transcribe", "transcribe", "voice_sample", "audio_stems", "story_audio",
-                             "poetry_timing", "audio_remix"})
+                             "poetry_timing", "audio_remix", "music_video_listen"})
 # a dub_stage job's lane depends on its payload's stage, so it is set when the job is made (dub_lane)
 DUB_GPU_STAGES = frozenset({"separate", "transcribe", "render", "verify"})
 

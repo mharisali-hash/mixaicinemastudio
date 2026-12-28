@@ -13,6 +13,7 @@ from app.api import files
 from app.api import stories
 from app.api import poetry
 from app.api import comics
+from app.api import music_video
 from app.api import presenter
 from app.api import ads
 from app.api import model3d
@@ -44,6 +45,7 @@ router.include_router(audio.text_router)
 router.include_router(stories.router)
 router.include_router(poetry.router)
 router.include_router(comics.router)
+router.include_router(music_video.router)
 router.include_router(presenter.router)
 router.include_router(ads.router)
 router.include_router(model3d.router)

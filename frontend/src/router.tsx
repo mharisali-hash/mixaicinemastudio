@@ -36,6 +36,14 @@ export const shellRoutes: RouteObject[] = [
     const { PoetryListPage } = await import('@/features/video/poetry/PoetryListPage')
     return <PoetryListPage />
   }),
+  page('video/music', async () => {
+    const { MusicVideosPage } = await import('@/features/video/music/MusicVideosPage')
+    return <MusicVideosPage />
+  }),
+  page('video/music/:id', async () => {
+    const { MusicVideoPage } = await import('@/features/video/music/MusicVideoPage')
+    return <MusicVideoPage />
+  }),
   page('video/presenter', async () => {
     const { PresenterListPage } = await import('@/features/video/presenter/PresenterListPage')
     return <PresenterListPage />

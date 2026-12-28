@@ -1003,6 +1003,29 @@ class Comic(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class MusicVideo(Base):
+    """A music video (M28): what was heard in the song, the story with its cast and places, and the shots with their
+    picture and clip ids. JSON, written whole by the stage job and the editor."""
+    __tablename__ = "music_video"
+    __table_args__ = (Index("ix_music_video_ws_updated", "workspace_id", "updated_at"),)
+    id: Mapped[str] = _id()
+    workspace_id: Mapped[str] = _ws()
+    via_api: Mapped[bool] = _via()
+    title: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    language: Mapped[str] = mapped_column(String(12), default="auto", server_default="auto")
+    stage: Mapped[str] = mapped_column(String(20), default="song", server_default="song")
+    stages: Mapped[dict] = mapped_column(JSON, default=dict)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    song: Mapped[dict] = mapped_column(JSON, default=dict)  # {lines, beats, parts, bpm, duration_s, wave, ...}
+    story: Mapped[dict] = mapped_column(JSON, default=dict)
+    shots: Mapped[list] = mapped_column(JSON, default=list)  # start and end are frames at 24 fps
+    outputs: Mapped[dict] = mapped_column(JSON, default=dict)
+    job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class AdCampaign(Base):
     """An Ad Studio campaign (contract v36): the brief, the concepts with their photos, and one ad per concept
     and format with its editable layer spec. JSON, written whole by the stage job and the editor."""

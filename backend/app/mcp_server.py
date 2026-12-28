@@ -79,6 +79,8 @@ TOOL_FEATURE: dict[str, str] = {
     "get_presenter_video": "presenter", "list_presenter_videos": "presenter", "make_comic": "image",
     "get_comic": "image", "edit_comic_panel": "image",
     "list_comics": "image", "edit_comic": "image", "continue_comic": "image",
+    "make_music_video": "video", "get_music_video": "video", "list_music_videos": "video",
+    "edit_music_video_shot": "video", "continue_music_video": "video",
 }
 
 
@@ -1184,6 +1186,97 @@ def edit_comic_panel(
         if scene or change or redraw:
             out = redraw_panel(comic_id, panel_id, RedrawIn(scene=scene, change=change), db=db, cur=cur)
         return {"comic_id": comic_id, "status": out["status"], "next": "get_comic"}
+
+
+@tool("generate", title="Make a music video")
+def make_music_video(
+    ctx: Context,
+    song_id: Annotated[str, Field(description="A song in the Library (media_id); upload_media or make_song first")],
+    length: Annotated[Literal["whole", "30", "60"], Field(description="The whole song, or its best 30 or 60 seconds")] = "whole",
+    idea: Annotated[str, Field(max_length=PROMPT_MAX, description="What should happen in it; left out, the words decide")] = "",
+    lyrics: Annotated[str, Field(max_length=12000, description="Left out: taken from a song made here, or heard. "
+                                                               "[verse: him] and [chorus: both] say who sings")] = "",
+    performers: Annotated[list[dict] | None, Field(max_length=2, description="Up to two: {name, media_id (a photo) or "
+                                                   "character_id, sings: auto|him|her|both|none}. None: they are invented")] = None,
+    adults: Annotated[bool, Field(description="Set only when the user has said that everyone in the photos is an adult and "
+                                              "has agreed; needed with photos")] = False,
+    look: Literal["cinema", "bollywood", "vintage", "dreamy", "city", "nature", "cartoon", "anime"] = "cinema",
+    aspect: Literal["16:9", "9:16", "1:1"] = "16:9",
+    captions: Annotated[bool, Field(description="The words of the song on screen")] = False,
+    quality: Literal["standard", "high"] = "standard",
+    language: Annotated[str, Field(max_length=12, description="The song's language; auto listens")] = "auto",
+    title: Annotated[str, Field(max_length=120)] = "",
+) -> dict:
+    """A finished video for a song: performers who sing its lines and act its story together, cut on the beat, with the
+    song itself as the sound. About 15 minutes for 30 seconds, an hour for a whole song. Follow it with
+    get_music_video."""
+    from app.api.music_video import CreateIn, create_video
+
+    with acting(ctx, "generate") as (db, cur):
+        out = create_video(CreateIn(song_id=song_id, length=length, idea=idea, lyrics=lyrics, performers=performers or [],
+                                    adults=adults, look=look, aspect=aspect, captions=captions, quality=quality,
+                                    language=language, title=title), db=db, cur=cur)
+        return {"music_video_id": out["id"], "job_id": (out["job"] or {}).get("id"),
+                "next": "get_music_video until status is done; its media_id then goes to get_media for the download"}
+
+
+@tool("read", title="Get a music video")
+def get_music_video(ctx: Context, music_video_id: str) -> dict:
+    """A music video's progress, its performers, and every shot with its time, the words sung there and what it shows.
+    When it is done, get_media with its media_id has the download link."""
+    from app.api.music_video import get_video as fetch
+
+    with acting(ctx, "read") as (db, cur):
+        out = fetch(music_video_id, db=db, cur=cur)
+        return {"music_video_id": out["id"], "title": out["title"], "status": out["status"], "theme": out["theme"],
+                "stages": {s["key"]: s["status"] for s in out["stages"]},
+                "detail": next((s["detail"] for s in out["stages"] if s.get("detail")), None),
+                "message": (out["job"] or {}).get("message"),
+                "cast": [{k: m[k] for k in ("id", "name", "voice")} for m in out["cast"]],
+                "parts": (out["song"] or {}).get("parts") or [],
+                "shots": [{**{k: s[k] for k in ("id", "n", "start_s", "end_s", "part", "kind", "names", "words", "scene", "action",
+                                               "error")}, "picture_id": (s["picture"] or {}).get("id")} for s in out["shots"]],
+                "changes_waiting": out["changes"],
+                "media_id": (out["video"] or {}).get("media_id"), "duration_s": (out["video"] or {}).get("duration_s")}
+
+
+@tool("read", title="List music videos")
+def list_music_videos(ctx: Context) -> dict:
+    """The workspace's music videos, newest first, with their ids for get_music_video."""
+    from app.api.music_video import list_videos as fetch
+
+    with acting(ctx, "read") as (db, cur):
+        return {"result": [{"music_video_id": v["id"], **{k: v[k] for k in ("title", "status", "look", "duration_s")},
+                            "updated_at": jsonable_encoder(v["updated_at"])} for v in fetch(db=db, cur=cur)]}
+
+
+@tool("generate", title="Make one shot of a music video again")
+def edit_music_video_shot(
+    ctx: Context, music_video_id: str, shot_id: str,
+    scene: Annotated[str | None, Field(max_length=600, description="Film it from this new description")] = None,
+    change: Annotated[str | None, Field(max_length=600, description="Or change this in the picture there is")] = None,
+    action: Annotated[str | None, Field(max_length=300, description="What moves in it")] = None,
+    update: Annotated[bool, Field(description="Make it now. False to change several shots first, then "
+                                              "continue_music_video")] = True,
+) -> dict:
+    """Make one shot of a finished music video again, as it is described or differently; the others stay. Ids come from
+    get_music_video."""
+    from app.api.music_video import ShotPatch, continue_video, patch_shot
+
+    with acting(ctx, "generate") as (db, cur):
+        out = patch_shot(music_video_id, shot_id, ShotPatch(scene=scene, change=change, action=action), db=db, cur=cur)
+        job = _job(continue_video(music_video_id, db=db, cur=cur)) if update else {}
+        return {"music_video_id": music_video_id, "changes_waiting": out["changes"], **job, "next": "get_music_video"}
+
+
+@tool("generate", title="Carry on a music video")
+def continue_music_video(ctx: Context, music_video_id: str) -> dict:
+    """Carry on with a music video that stopped or was cancelled, or make the changed shots and join it again. What is
+    finished is kept."""
+    from app.api.music_video import continue_video
+
+    with acting(ctx, "generate") as (db, cur):
+        return {"music_video_id": music_video_id, **_job(continue_video(music_video_id, db=db, cur=cur))}
 
 
 @tool("generate", title="Carry on a Poetry Short")

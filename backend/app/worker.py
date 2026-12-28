@@ -39,7 +39,7 @@ MAX_ATTEMPTS = 3
 # re-queues after "database is locked", on top of the tries above
 DB_BUSY_REQUEUES = 6
 # orchestrators that resume from their own saved state and only wait on child jobs
-RESTART_SAFE = frozenset({"presenter_video", "poetry_short", "edit_set", "bulk_run", "comic_book"})
+RESTART_SAFE = frozenset({"presenter_video", "poetry_short", "edit_set", "bulk_run", "comic_book", "music_video"})
 STALE_AFTER = timedelta(seconds=90)
 HEARTBEAT_EVERY = 5.0
 SWEEP_EVERY = 300.0
@@ -645,6 +645,13 @@ from app.comics import service as comics, stages as comic_stages  # noqa: E402
 # Comics: the orchestrator writes the story and waits on its pictures; lettering and PDFs are Pillow
 HANDLERS[comics.JOB] = comic_stages.handle
 CPU_JOB_LEDGER[comics.JOB] = "autopilot"
+from app.music_video import listen as mv_listen, render as mv_render, service as music_video, stages as mv_stages  # noqa: E402
+
+# Music Video: the orchestrator writes and waits; listening is a GPU job on the audio lane, the cut is ffmpeg
+HANDLERS[music_video.JOB] = mv_stages.handle
+HANDLERS[mv_listen.JOB] = mv_listen.handle
+HANDLERS[music_video.RENDER_JOB] = mv_render.handle
+CPU_JOB_LEDGER.update({music_video.JOB: "autopilot", music_video.RENDER_JOB: "assembly"})
 from app.presenter import service as presenter, stages as presenter_stages  # noqa: E402
 
 # Presenter Video: the orchestrator waits on its voice takes, frames and lip-synced takes; the cut is ffmpeg

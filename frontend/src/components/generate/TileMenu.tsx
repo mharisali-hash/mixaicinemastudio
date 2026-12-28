@@ -6,6 +6,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { TileState } from '@/lib/images'
 import { downloadUrl, mediaAlt, projectLink } from '@/lib/media'
+import { musicVideoLink } from '@/lib/musicVideo'
 import { stemsLink } from '@/lib/stems'
 import { draftFromItem } from '@/lib/templates'
 import { AudioDownloadItems } from './AudioDownloads'
@@ -112,6 +113,12 @@ export function TileMenu({
               <Link to={`/audio/edit/${item.id}`}>
                 <Scissors aria-hidden />
                 Open in Editor
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link to={musicVideoLink(item.id)}>
+                <Clapperboard aria-hidden />
+                Make a music video
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
