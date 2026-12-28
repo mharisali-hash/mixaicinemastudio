@@ -119,6 +119,21 @@ def grown(text: str) -> str:
     return text
 
 
+# the joining is ours: a shot that fades by itself leaves a hole in the middle of the song
+_FADE = re.compile(r"[,;]?\s*(?:(?:and|while|as)\s+)?(?:(?:the|a)\s+)?(?:(?:camera|screen|picture|shot|scene|image)\s+)?"
+                   r"(?:(?:slowly|gently|softly)\s+)*(?:fad\w+\s+(?:to\s+(?:black|white)|out)|cuts?\s+to|dissolv\w+\s+(?:to|into))\b[^.;,]*", re.I)
+_SINGS = ((re.compile(r"\bsings\b", re.I), "sways"), (re.compile(r"\bsinging\b", re.I), "swaying"), (re.compile(r"\bsing\b", re.I), "sway"))
+
+
+def playable(text: str, kind: str) -> str:
+    """Only the singing shots follow the voice; a mouth moving in any other is plainly out of time."""
+    text = _FADE.sub("", text).strip(" ,;")
+    if kind != "sing":
+        for rx, to in _SINGS:
+            text = rx.sub(to, text)
+    return text
+
+
 def clean(text: str, most: int = 600) -> str:
     return " ".join((text or "").split())[:most]
 
@@ -262,7 +277,8 @@ def shots_messages(st: dict, song: dict, story: dict, shots: list[dict], first: 
   look, their expression, the light. Show what the words of that moment mean, as a picture and not literally word for word.
   Only the people named for the shot, by name. No written words, no phones with text.
 - action: 10 to 25 words: what moves during the shot, one simple thing that can happen in its few seconds, and one slow
-  camera move.
+  camera move. Never a fade, a cut or a change of place.
+Nobody sings in a shot that doesn't say so: they act, look, move or dance.
 A shot where somebody sings: they face the camera with the whole face clear and close, and nothing covers the mouth.
 A shot of two together: say what they do WITH each other, touching or looking at one another.""")
     parts.append('Answer as {"shots": [{"shot": 1, "place": 1, "size": "...", "scene": "...", "action": "..."}]}, exactly '
@@ -304,7 +320,7 @@ def write_shots(st: dict, song: dict, story: dict, shots: list[dict], first: int
     names = {m["id"]: m["name"] for m in story["cast"]}
     for i, s in enumerate(shots):
         d = by_n.get(first + i + 1) or ShotDraft()
-        scene, action = clean(d.scene), clean(d.action, 300)
+        scene, action = playable(clean(d.scene), s["kind"]), playable(clean(d.action, 300), s["kind"])
         if story["mood"] != "children":
             scene, action = grown(scene), grown(action)
         if not scene or not modest(f"{scene} {action}"):

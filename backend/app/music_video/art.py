@@ -103,10 +103,14 @@ def outfit_of(mv: MusicVideo, member: dict, shot: dict) -> dict:
     return outfits[1] if chorus and len(outfits) > 1 else outfits[0]
 
 
+# "they sway as the camera circles them" is about the camera; "she sings to the camera" isn't
+_CAMERA = re.compile(r"(?:^|[,;.]\s*|\s+(?=(?:and|while|as)\s))(?:(?:and|while|as)\s+)?(?:the\s+|a\s+)?(?:(?:slow|smooth|gentle|steady)\s+)?"
+                     r"camera\b[^.;]*", re.I)
+
+
 def acted(shot: dict) -> str:
     """What the people do, without what the camera does: a still can't show a pan."""
-    said = [p.strip(" .") for p in re.split(r"[;.]", shot["action"])]
-    return "; ".join(p for p in said if p and not re.match(r"(the |a )?(slow |smooth )?camera\b", p, re.I)) or shot["scene"].strip(" .")
+    return _CAMERA.sub("", shot["action"]).strip(" .,;") or shot["scene"].strip(" .")
 
 
 def picture_request(db, job: Job, mv: MusicVideo, shot: dict) -> Generation:

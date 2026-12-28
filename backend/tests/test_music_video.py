@@ -327,6 +327,18 @@ def test_a_still_is_asked_for_the_movement_not_the_camera():
     shot = {"action": "Zoya takes a slow step forward; the camera tracks her sideways.", "scene": "Zoya in the cafe."}
     assert art.acted(shot) == "Zoya takes a slow step forward"
     assert art.acted({**shot, "action": "Slow camera push in"}) == "Zoya in the cafe"
+    for said, left in (("They sway together as the camera performs a slow, sweeping pan around them.", "They sway together"),
+                       ("They share a glance while the camera pans slowly from left to right", "They share a glance"),
+                       ("they turn in a slow circle, the camera moves around them", "they turn in a slow circle"),
+                       ("Amara looks to the camera and smiles", "Amara looks to the camera and smiles")):
+        assert art.acted({**shot, "action": said}) == left
+
+
+def test_shots_leave_the_singing_and_the_fades_to_us():
+    assert sc.playable("Zain gazes at the rain as the camera slowly fades to black.", "story") == "Zain gazes at the rain."
+    assert sc.playable("Amara sings with deep emotion as the camera circles her", "story") == "Amara sways with deep emotion as the camera circles her"
+    assert sc.playable("Amara sings tenderly", "sing") == "Amara sings tenderly"
+    assert sc.playable("The candle light fades slowly on the wall", "place") == "The candle light fades slowly on the wall"
 
 
 def test_one_shot_again_leaves_the_others_alone(client, writer):
