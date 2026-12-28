@@ -285,6 +285,50 @@ def test_song_to_finished_video(client, writer):
     assert client.get("/api/music-videos").json()[0]["cover_url"]
 
 
+def test_pictures_are_looked_at_once_all_are_drawn(client, writer, monkeypatch):
+    drawing = []
+
+    def look(*a, **k):
+        with SessionLocal() as db:
+            drawing.append(db.query(Generation).filter(Generation.target_type == svc.SHOT, Generation.kind == "image",
+                                                       Generation.status.in_(svc.LIVE)).count())
+        return True
+
+    monkeypatch.setattr(art, "looks_right", look)
+    v = make(client, run=False)
+    # the job coming round again half way through, as it does when another worker does the drawing
+    real = stages.Run.pending
+    turns = []
+
+    def pending(self, ids):
+        left = real(self, ids)
+        turns.append(len(left))
+        return left
+
+    monkeypatch.setattr(stages.Run, "pending", pending)
+    for _ in range(400):
+        with SessionLocal() as db:
+            job = db.query(Job).filter(Job.type == svc.JOB).one()
+            if job.status == "queued" and any(g.status in svc.LIVE for g in db.query(Generation).filter(
+                    Generation.target_type == svc.SHOT, Generation.kind == "image")):
+                job.priority = 5
+                db.commit()
+                process_one(driver_factory=lambda: MockDriver(step_seconds=0))
+                db.refresh(job)
+                job.priority = -20
+                db.commit()
+        if not process_one(driver_factory=lambda: MockDriver(step_seconds=0)):
+            break
+    assert client.get(f"/api/music-videos/{v['id']}").json()["status"] == "done"
+    assert drawing and not any(drawing)
+
+
+def test_a_still_is_asked_for_the_movement_not_the_camera():
+    shot = {"action": "Zoya takes a slow step forward; the camera tracks her sideways.", "scene": "Zoya in the cafe."}
+    assert art.acted(shot) == "Zoya takes a slow step forward"
+    assert art.acted({**shot, "action": "Slow camera push in"}) == "Zoya in the cafe"
+
+
 def test_one_shot_again_leaves_the_others_alone(client, writer):
     v = make(client)
     before = {s["id"]: s["clip"]["id"] for s in v["shots"]}

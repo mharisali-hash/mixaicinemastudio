@@ -246,13 +246,15 @@ class Run(StageRun):
         shots = copy.deepcopy(mv.shots)
         names = {m["id"]: m["name"] for m in mv.story["cast"]}
         waits, ready = [], 0
+        # looking at one while others are still being drawn puts two models on the same card, and both crawl
+        drawing = any(g.status in svc.LIVE for g in (db.get(Generation, s.get("picture") or "") for s in shots) if g is not None)
         for i, s in enumerate(shots):
             g = db.get(Generation, s.get("picture") or "")
             if g is not None and g.status in svc.LIVE:
                 waits.append(g.job_id)
                 continue
             if g is not None and g.status in svc.FINISHED and readable(g):
-                if s.get("seen") == g.id:
+                if drawing or s.get("seen") == g.id:
                     ready += 1
                     continue
                 self.tick(ready / len(shots), f"Checking picture {i + 1} of {len(shots)}")

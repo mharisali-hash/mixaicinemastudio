@@ -1,5 +1,6 @@
 """What the picture and video models are asked for."""
 import logging
+import re
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -102,6 +103,12 @@ def outfit_of(mv: MusicVideo, member: dict, shot: dict) -> dict:
     return outfits[1] if chorus and len(outfits) > 1 else outfits[0]
 
 
+def acted(shot: dict) -> str:
+    """What the people do, without what the camera does: a still can't show a pan."""
+    said = [p.strip(" .") for p in re.split(r"[;.]", shot["action"])]
+    return "; ".join(p for p in said if p and not re.match(r"(the |a )?(slow |smooth )?camera\b", p, re.I)) or shot["scene"].strip(" .")
+
+
 def picture_request(db, job: Job, mv: MusicVideo, shot: dict) -> Generation:
     story = mv.story
     w, h = lib.size_for_aspect(svc.settings_of(mv)["aspect"])
@@ -116,7 +123,7 @@ def picture_request(db, job: Job, mv: MusicVideo, shot: dict) -> Generation:
     cast = [m for m in story["cast"] if m["id"] in shot["people"]]
     refs = [(m, outfit_of(mv, m, shot)) for m in cast]
     refs = [(m, o) for m, o in refs if svc.finished(db, o.get("gen"))]
-    body = f"{shot['scene']}. {SIZE[shot['size']]} The place: {place['name']}, {place['look']}. {look}. No writing anywhere in the picture."
+    body = f"{shot['scene'].strip(' .')}. {SIZE[shot['size']]} The place: {place['name']}, {place['look'].strip(' .')}. {look}. No writing anywhere in the picture."
     if not refs:
         who = " ".join(f"{m['name']}: {m['look']}, wearing {outfit_of(mv, m, shot)['text']}." for m in cast)
         ask = f"{body} {who}" if cast else f"{body} Nobody in the picture."
@@ -125,8 +132,11 @@ def picture_request(db, job: Job, mv: MusicVideo, shot: dict) -> Generation:
     count = "exactly one person" if len(names) == 1 else f"exactly {len(names)} people, each only once"
     sing = ("Singing to the camera: the face turned to the lens, lips parted, the whole mouth clearly visible, no microphone "
             "or hand in front of it. " if shot["kind"] == "sing" else "")
+    # without the movement they all stand to attention, the way they do in their reference picture
+    moving = "" if shot["kind"] == "sing" else (f"Caught in the middle of this: {acted(shot)}. Weight and hands in motion, not posing, "
+                                                "not standing straight at the camera. ")
     ask = (mn.ref_preamble(names) + f"Make a new film frame with {count} in it. Keep each one's face, hair, build and clothes the "
-           f"same as in their picture, in a new natural pose for this scene. {sing}{body}")
+           f"same as in their picture, but not its pose. {sing}{moving}{body}")
     return _queue(db, job, mv, svc.SHOT, shot["id"], "image", ask, _picture_params(
         mv, w, h, reference_ids=[o["gen"] for _, o in refs], reference_labels=names, model=mc.default_for("edit").id))
 
